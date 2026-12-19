@@ -54,10 +54,10 @@ function calc(plan){
  let sum=totals.reduce((a,b)=>a+b),ideal=sum/8,d=totals.map(v=>100*(v/ideal-1)),spread=Math.max(...d.slice(1))-Math.min(...d.slice(1))
  return {sum,ideal,d,totals,pops,spread}
 }
-function draw(){
+function draw(output,scale){
  prepareUnits()
  if(populationView()&&unitStamp!==groupStamp)refreshPopulation()
- let c=ctx,s=devicePixelRatio;c.save();c.scale(s,s);c.fillStyle='#f0f1ed';c.fillRect(0,0,W,H);c.translate(W/2,H/2);c.scale(k,k);c.translate(-cx,-cy)
+ let c=output||ctx,s=scale||devicePixelRatio;c.save();c.scale(s,s);c.fillStyle='#f0f1ed';c.fillRect(0,0,W,H);c.translate(W/2,H/2);c.scale(k,k);c.translate(-cx,-cy)
  const fill=(p,color)=>{c.fillStyle=color;c.fill(p,'evenodd')},stroke=(p,color,w)=>{c.strokeStyle=color;c.lineWidth=w;c.stroke(p)}
  fill(new Path2D('M 498 -900 L 509 -21 Q 607 105 692 114 L 750 287 L 721 349 L 808 464 L 909 520 L 821 598 L 975 779 L 981 900 L 1500 1100 L 1900 -1000 Z'),'#dcead6')
  fill(base.water,'#bdddec')
@@ -84,7 +84,7 @@ function draw(){
  }
  drawTransit(c,k,stroke)
  bounds(false);if(show['Original boundaries'])bounds(true)
- if(hover>=0&&!B[hover].water){if(panel===2&&tool!=='paint')stroke(outlines[owner[hover]],'#fff',4/k);else for(const j of members(hover))fill(B[j].path,tool==='paint'?colors[target]:'#ffffff88');stroke(outlines[owner[hover]],'#142d4c',2/k)}
+ if(!output&&hover>=0&&!B[hover].water){if(panel===2&&tool!=='paint')stroke(outlines[owner[hover]],'#fff',4/k);else for(const j of members(hover))fill(B[j].path,tool==='paint'?colors[target]:'#ffffff88');stroke(outlines[owner[hover]],'#142d4c',2/k)}
  function label(t,x,y,size=11,color='#647073',a=0){c.save();c.translate(x,y);c.rotate(a);c.scale(1/k,1/k);c.textAlign='center';c.font='600 '+size+'px Inter,sans-serif';c.fillStyle=color;c.strokeStyle=panel===2?'#ffffffed':'#ffffff9e';c.lineWidth=panel===2?3.2:2.4;c.strokeText(t,0,0);c.fillText(t,0,0);c.restore()}
  if(show['Place names']&&k>1.6){
  let used=[]
@@ -101,11 +101,19 @@ function draw(){
  }
  }
  c.restore()
+ if(output){c.save();c.scale(s,s)}
  let pos=(x,y)=>'left:'+((x-cx)*k+W/2)+'px;top:'+((y-cy)*k+H/2)+'px'
  let html=''
  for(let d of districts){let [x,y]=centers[d];let i=hit(x,y);if(P.a[i]!==d){let b=B.filter((b,i)=>P.a[i]===d&&!b.water).sort((a,b)=>Math.hypot(a.l-x,a.t-y)-Math.hypot(b.l-x,b.t-y))[0];if(!b)continue;x=(b.l+b.r)/2;y=(b.t+b.b)/2}
+ if(output){printMarker(c,x,y,colors[d],W<500?13:17,String(d));continue}
  html+='<div class="badge" style="'+pos(x,y)+';background:'+colors[d]+'">'+d+'</div>'}
- if(panel<2&&show['Housing sites']&&!placing)P.projects.forEach((p,i)=>{if(enabled(p))html+='<button class="pin '+(k<2?'dot':'')+'" style="'+pos(p.x,p.y)+'" title="'+esc(p.name)+'" onclick="project('+i+')">'+(k<2?'':icon('building-2'))+'</button>'})
+ if(panel<2&&show['Housing sites']&&!placing)P.projects.forEach((p,i)=>{if(!enabled(p))return
+ if(output)return printMarker(c,p.x,p.y,'#192f4a',k<2?5:12,k<2?'':'building')
+ html+='<button class="pin '+(k<2?'dot':'')+'" style="'+pos(p.x,p.y)+'" title="'+esc(p.name)+'" onclick="project('+i+')">'+(k<2?'':icon('building-2'))+'</button>'})
+ if(output){
+  if(stationLayer)for(const [name,x,y] of network.bart)printMarker(c,x,y,'#ffdc68',10,'B',name)
+  c.restore();return
+ }
  $('#markers').innerHTML=html+stations(pos);lucide.createIcons({root:$('#markers')})
 }
 function mode(t,d=target){selecting=false;placing=false;tool=t;target=d;hover=-1;render()}
@@ -175,7 +183,7 @@ function csv(){
  download('csv','GEOID,OriginalDistrict,ScenarioDistrict,Population2020,Estimated2030,SelectedCommunity,HispanicAnyRace,NHWhite,NHBlack,NHAIAN,NHAsian,NHNHPI,NHOther,NHMultiracial,Adults,HousingUnits,Occupied,Vacant,GroupQuarters,CollegeHousing,CustomBuildings\n'+B.map((b,i)=>[b.id,b.d,P.a[i],b.p,a.pops[i],Number(!!P.area?.includes(i)),...b.c,cell(custom[i])].join(',')).join('\n'))}
 function exportPlan(){if(invalid(P.a).length){modal('Disconnected districts','<p>Reconnect the land in D'+invalid(P.a).join(', D')+' or reset lines before exporting.</p><button onclick="resetMap()">Reset lines</button>'+importControl());return}modal('Import & export','<p>'+esc(P.name)+'</p><button class="wide" onclick="csv()">Census block assignments · CSV</button><button class="wide" onclick="downloadSnapshot()">Plan and assumptions · JSON</button><p>JSON restores the full scenario. CSV restores assignments, estimated counts, selected blocks and editable custom buildings.</p>'+importControl())}
 function sources(){modal('Data & methodology','<h3>2020 baseline</h3><p>124,321 residents. <a href="https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html" target="_blank">Census TIGER/Line</a> 2020 blocks, POP20 from the 2023 release and California block assignments for place 06000. A 21-person offshore block is counted in D2. One empty water block is omitted.</p><h3>Districts</h3><p>Whole blocks assigned by largest overlap with <a href="https://www.arcgis.com/home/item.html?id=c6394ad81c7f47c9912412b88eee5bca" target="_blank">Berkeley’s 2022 map</a>. Counts can differ from the city’s adjusted figures. Moves must preserve all eight districts using shared land-block edges. Corner touches do not connect. Previously saved disconnected plans must be repaired before export. Streets and water from Census TIGER/Line. Labels, parks and site locations are approximate.</p><h3>Communities of interest</h3><p><a href="https://www2.census.gov/programs-surveys/decennial/2020/data/01-Redistricting_File--PL_94-171/California/" target="_blank">2020 Census PL 94-171</a> tables P2, P3, P5 and H1. Small block counts are subject to privacy protection. These statistics alone do not define a community.</p><h3>Housing inventory</h3><p><a href="https://data.ca.gov/dataset/housing-element-annual-progress-report-apr-data-by-jurisdiction-and-year" target="_blank">California HCD APR Table A2</a>, Berkeley through 2025. Selected sites with 10+ units, prioritizing reported readiness after Census Day, then permits since 2022, then entitlements since 2023. Repeated addresses consolidated. Sites can change or be canceled. Additional projects use city, BART and campus sources.</p><p>APR defaults use two residents per unit after reported removals. Permit and approval dates do not guarantee occupancy. The future dates are hypothetical. Adjust net residents for vacancies and relocations.</p><h3>Starting balance</h3><p>The dark tick shows the original deviation from ideal for each district. Legacy plans use their first recorded balance. Save a copy preserves the markers. New scenario sets new markers.</p><h3>2030 estimates</h3><p>Background change defaults to zero. The housing scenario adds selected projects to 2020 counts. Occupancy dates and net growth are editable assumptions, not an official forecast or complete pipeline. Local moves may inflate totals. Check each project’s source in Housing.</p><p>Deviation is measured from one eighth of the population. Total deviation is the highest minus the lowest district deviation. The 10% spread flag is a planning aid. No legal compliance assessment is provided.</p>')}
-document.onkeydown=e=>{if(dlg.open)return;if(e.key==='Escape')mode('pan');if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();back(e.shiftKey)}}
+document.onkeydown=e=>{if(dlg.open)return;if(e.key==='Escape'){if(mapOnly())toggleMap();else mode('pan')};if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();back(e.shiftKey)}}
 
 const guideKey='berkeley2030.hideGuide'
 function guideHidden(){
@@ -202,4 +210,63 @@ function guide(){
  <p>Use <b>New scenario</b> to try a copy. The dark ticks mark its starting balance. Reopen this guide with <b>Help</b>.</p>
  <label><input type="checkbox" ${guideHidden()?'checked':''} onchange="hideGuide(this.checked)"> Don’t show this again</label>
  <button class="wide primary" onclick="dlg.close()">Explore the map</button></section>`)
+}
+
+function mapOnly(){return document.documentElement.classList.contains('mapOnly')}
+function setMapOnly(on){
+ document.documentElement.classList.toggle('mapOnly',on)
+ const button=$('#fullMap'),label=on?'Exit fullscreen':'Fullscreen'
+ button.title=label
+ button.setAttribute('aria-label',label)
+ button.setAttribute('aria-pressed',String(on))
+ button.innerHTML=icon(on?'shrink':'expand')+'<span>'+label+'</span>'
+ icons()
+ if(P)resize()
+}
+async function toggleMap(){
+ if(mapOnly()){
+  setMapOnly(false)
+  if(document.fullscreenElement===document.documentElement)await document.exitFullscreen().catch(()=>{})
+  return
+ }
+ if(P)mode('pan')
+ setMapOnly(true)
+ // The viewport layout also works in embedded browsers without fullscreen permission.
+ try{await document.documentElement.requestFullscreen?.()}catch{}
+}
+document.onfullscreenchange=()=>{if(!document.fullscreenElement&&mapOnly())setMapOnly(false)}
+
+function printMarker(c,x,y,color,r,text,station){
+ c.save()
+ c.translate((x-cx)*k+W/2,(y-cy)*k+H/2)
+ c.beginPath();c.arc(0,0,r,0,Math.PI*2)
+ c.fillStyle=color;c.fill();c.strokeStyle=station?'#14213c':'white';c.lineWidth=r<8?1:2;c.stroke()
+ c.fillStyle=c.strokeStyle;c.textAlign='center';c.textBaseline='middle'
+ c.font='bold '+(station?12:r)+'px Inter,sans-serif'
+ if(text==='building'){
+  c.lineWidth=1.4;c.strokeRect(-5,-7,10,14)
+  for(let row=-5;row<5;row+=4)for(let col=-3;col<3;col+=4)c.fillRect(col,row,2,2)
+ }else if(text)c.fillText(text,0,0)
+ if(station){
+  c.font='600 11px Inter,sans-serif';c.textAlign='left'
+  c.fillStyle='#ffffffe6';c.fillRect(14,-9,c.measureText(station).width+8,18)
+  c.fillStyle='#14213c';c.fillText(station,18,0)
+ }
+ c.restore()
+}
+function mapPNG(){
+ if(!P)return
+ const image=document.createElement('canvas')
+ const scale=Math.min(2,6000/Math.max(W,H),Math.sqrt(15000000/(W*H)))
+ image.width=Math.round(W*scale);image.height=Math.round(H*scale)
+ const c=image.getContext('2d')
+ if(!c)return notify('Unable to create an image. Try a smaller window.')
+ draw(c,scale)
+ const file='Berkeley-2030-'+P.name.replace(/[^a-z0-9_-]+/gi,'-')+'.png'
+ image.toBlob(blob=>{
+  if(!blob)return notify('Unable to save this map. Try a smaller window.')
+  const link=document.createElement('a')
+  link.download=file;link.href=URL.createObjectURL(blob);link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+ },'image/png')
 }
