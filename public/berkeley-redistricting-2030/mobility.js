@@ -40,9 +40,9 @@ function shareDetails(b){
 function colorControls(){
  const geo=isSurvey()?geography():'block'
  const text=cityMode?'Each '+geo+' as a share of the citywide count for this measure ('+fmt(cityTotal())+'). Darker areas contain more of the group.':'Share of '+measureBase()+' in each '+geo+'.'
- const context=metric>=35?' A household counts once if anyone under 18 lives there.':metric>=25?' Usual travel to work during a period that includes COVID.':metric>=20&&metric<=21?' Vacant units excluded.':metric<8?' Race categories exclude Hispanic residents.':metric===13?' Excludes off-campus apartments.':''
+ const context=metric>=35?' A household counts once if anyone under 18 lives there.':metric>=25?' Usual travel to work in the survey period.':metric>=20&&metric<=21?' Vacant units excluded.':metric<8?' Race categories exclude Hispanic residents.':metric===13?' Excludes off-campus apartments.':''
  return '<div class="filters shareModes"><button aria-pressed="'+!cityMode+'" onclick="cityMode=false;render()">Local %</button><button aria-pressed="'+cityMode+'" onclick="cityMode=true;render()">% of citywide group</button></div>'+
- '<small>'+(isSurvey()?'2020–2024 ACS':'2020 Census')+' · '+text+context+'</small>'+
+ '<small>'+(isSurvey()?'2015–2019 ACS':'2020 Census')+' · '+text+context+'</small>'+
  mapKey(breaks(),'%','No population')
 }
 function transitControls(){
