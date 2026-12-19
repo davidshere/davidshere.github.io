@@ -52,3 +52,10 @@ summary{font-size:13px;color:var(--blue);cursor:pointer}#content .choice{margin-
 .mapKey i{display:block;width:21px;height:15px;border-radius:3px;box-shadow:inset 0 0 0 1px #18244129;flex-shrink:0}
 .mapKey .highlighted{background:#edf3ff;box-shadow:inset 0 0 0 1.5px #26416b;font-weight:650}
 @media(max-width:375px){.mapKey{grid-template-columns:1fr}}
+.guide p{line-height:1.45;margin:10px 0}
+.guide label{justify-content:flex-start;cursor:pointer}
+.ledger{background:#f0f5ff;border-radius:10px;padding:12px 14px;font-size:13px;font-variant-numeric:tabular-nums}
+.ledger strong{color:var(--blue);overflow-wrap:anywhere}
+.ledger>div{display:flex;justify-content:space-between;gap:10px;margin-top:6px}
+.ledger>div:last-child{border-top:1px solid #cad6ea;padding-top:7px;font-weight:700}
+@media(max-width:420px){footer{gap:5px;padding-inline:9px}footer button{font-size:12px;padding-inline:7px}}

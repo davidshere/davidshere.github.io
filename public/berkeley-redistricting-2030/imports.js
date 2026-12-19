@@ -37,18 +37,31 @@ function legacyPlan(data){
  return clean
 }
 function csvPlan(text,name){
- // App CSVs have scalar values only. Accept spreadsheet quoting and reordered rows.
+ // The optional CustomBuildings field contains quoted JSON for this block.
  const lines=text.trim().split(/\r\n?|\n/).filter(s=>s.trim())
- const cells=line=>line.split(',').map(s=>s.trim().replace(/^"(.*)"$/,'$1').trim())
+ function cells(line){
+  const row=[],field=/\s*(?:"((?:[^"]|"")*)"\s*|([^,"]*))(,|$)/y
+  do{
+   const m=field.exec(line)
+   fileCheck(m,'Invalid CSV quoting.')
+   row.push(m[1]===undefined?m[2].trim():m[1].replaceAll('""','"').trim())
+   if(!m[3])return row
+  }while(true)
+ }
  const header=cells(lines.shift()).map(s=>s.toLowerCase())
  const id=header.indexOf('geoid'),district=header.indexOf('scenariodistrict'),pop=header.indexOf('estimated2030'),selection=header.indexOf('selectedcommunity')
  fileCheck(id>=0&&district>=0,'CSV requires GEOID and ScenarioDistrict columns.')
  const rows=lines.map(cells)
  const order=fileOrder(rows.map(row=>row[id]))
- const a=[],area=[],counts=[]
+ const a=[],area=[],counts=[],sites=[],buildings=header.indexOf('custombuildings')
  rows.forEach((row,j)=>{
   const i=order[j]
   a[i]=Number(row[district])
+  if(buildings>=0&&row[buildings]){
+   const entries=JSON.parse(row[buildings])
+   fileCheck(Array.isArray(entries)&&!B[i].water,'Invalid buildings for '+B[i].id)
+   for(const {name,n,date,on,x,y} of entries)sites.push([-1,name,n,date,on,i,x,y])
+  }
   if(pop>=0){
    fileCheck(/^\d+$/.test(row[pop])&&Number(row[pop])<=1e9,'Invalid Estimated2030 for '+B[i].id+'.')
    counts[i]=Number(row[pop])
@@ -60,7 +73,19 @@ function csvPlan(text,name){
  })
  checkLines(a)
  const plan={name:name.replace(/\.csv$/i,'').trim().slice(0,48)||'CSV import',a,area,growth:districts.map(()=>0),projects:catalog.map(p=>({...p,on:false}))}
+ if(sites.length){
+  const snapshot=encodePlan({...plan,start:{totals:Array(8).fill(1)}})
+  snapshot[5]=sites
+  const custom=decodePlan(snapshot).projects
+  fileCheck(catalog.length+custom.length<=1500,'Too many buildings.')
+  for(const p of custom){
+   // The exported projection already includes enabled buildings.
+   if(pop>=0&&enabled(p))counts[p.i]-=p.n
+   plan.projects.push(p)
+  }
+ }
  if(pop>=0){
+  fileCheck(counts.every(n=>n>=0),'Custom building residents exceed the block estimate.')
   fileCheck(counts.some(n=>n>0)&&counts.reduce((s,n)=>s+n,0)<=1e9,'Check the projected population totals.')
   if(counts.some((n,i)=>n!==B[i].p))plan.basePops=counts
  }
@@ -86,7 +111,7 @@ async function importSnapshot(file){
   const text=await file.text()
   const plan=parseExport(text,file.name)
   const csv=!text.trimStart().startsWith('{')
-  const detail=csv?'CSV restores district assignments and any selected blocks. '+(plan.basePops?'The exported estimates are the population baseline. Housing and growth start off to avoid counting them twice.':'The 2020 Census is the population baseline. Housing and growth start off.'):'The file’s boundaries and assumptions will open as a separate scenario.'
+  const detail=csv?'CSV restores assignments, selections and any custom buildings. Other projects and growth are folded into the exported estimates when available. Use JSON to edit all assumptions.':'The file’s boundaries and assumptions will open as a separate scenario.'
   offerPlan(plan,detail)
  }catch(error){
   const msg=error.constructor===Error&&error.message!=='Invalid plan'?error.message:'Check that the file is an intact Berkeley scenario with eight connected districts.'
@@ -94,5 +119,5 @@ async function importSnapshot(file){
  }
 }
 function baselineNote(){
- return P.basePops?'<p class="note">Using imported CSV estimates. Growth and housing changes apply on top. <button class="plain" onclick="change(()=>delete P.basePops)">Use 2020 Census instead</button></p>':''
+ return P.basePops?'<p class="note">Imported CSV baseline includes prior growth and catalog housing. Custom buildings are counted separately. <button class="plain" onclick="change(()=>delete P.basePops)">Use 2020 Census instead</button></p>':''
 }

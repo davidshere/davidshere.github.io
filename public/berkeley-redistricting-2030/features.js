@@ -61,7 +61,7 @@ function bulk(on){
 }
 function housing(){
  const active=P.projects.filter(enabled)
- return '<div class="line"><h2>Housing growth</h2><button class="plain" onclick="place()">+ Add site</button></div>'+
+ return '<div class="line"><h2>Housing growth</h2><button class="plain" onclick="place()">+ Add building</button></div>'+
  baselineNote()+stats('Included projects',active.length+' of '+P.projects.length,'Net residents','+'+fmt(active.reduce((a,p)=>a+p.n,0)))+
  '<p>Only occupancy before April 1, 2030 counts. Future dates and net residents are editable assumptions. <a href="#" onclick="sources();return false">Methods</a></p>'+
  '<input type="search" aria-label="Search projects" placeholder="Search by address or name" value="'+esc(query)+'" oninput="query=this.value;document.getElementById(\'rows\').innerHTML=projectRows()">'+
