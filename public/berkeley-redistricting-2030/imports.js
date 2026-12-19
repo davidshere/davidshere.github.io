@@ -3,7 +3,7 @@ function fileCheck(ok,message){
  if(!ok)throw new Error(message)
 }
 function checkLines(a){
- fileCheck(a.length===B.length&&a.every(d=>districts.includes(d)),'Each block needs a district number from 1 to 8.')
+ fileCheck(a.length===B.length&&a.every(d=>Number.isInteger(d)&&d>=1&&d<=16)&&allowedCount(countOf(a)),'Use consecutive district numbers starting at 1, with 2 to 16 districts.')
  fileCheck(B.every((b,i)=>!b.water||a[i]===b.d),'The offshore block must stay in District 2.')
  const bad=invalid(a)
  fileCheck(!bad.length,'Empty or disconnected districts: '+bad.join(', ')+'. Check your assignments.')
@@ -31,7 +31,7 @@ function legacyPlan(data){
  })
  const area=(data.area||[]).map(at)
  const communities=(data.communities||[]).map(c=>({name:c.name,note:c.note,area:c.area.map(at)}))
- const plan={name:data.name,a,growth:data.growth,area,communities,projects,start:data.start||{totals:Array(8).fill(1),legacy:true}}
+ const plan={name:data.name,a,growth:data.growth,area,communities,projects,start:data.start||{totals:Array(countOf(a)).fill(1),legacy:true}}
  const clean=decodePlan(encodePlan(plan))
  if(!data.start)clean.start=startPoint(clean,true)
  return clean
@@ -72,9 +72,11 @@ function csvPlan(text,name){
   }
  })
  checkLines(a)
- const plan={name:name.replace(/\.csv$/i,'').trim().slice(0,48)||'CSV import',a,area,growth:districts.map(()=>0),projects:catalog.map(p=>({...p,on:false}))}
+ const countColumn=header.indexOf('districtcount')
+ if(countColumn>=0)fileCheck(rows.every(row=>Number(row[countColumn])===countOf(a)),'District count does not match assignments.')
+ const plan={name:name.replace(/\.csv$/i,'').trim().slice(0,48)||'CSV import',a,area,growth:originalDistricts.map(()=>0),projects:catalog.map(p=>({...p,on:false}))}
  if(sites.length){
-  const snapshot=encodePlan({...plan,start:{totals:Array(8).fill(1)}})
+  const snapshot=encodePlan({...plan,start:{totals:Array(countOf(a)).fill(1)}})
   snapshot[5]=sites
   const custom=decodePlan(snapshot).projects
   fileCheck(catalog.length+custom.length<=1500,'Too many buildings.')
@@ -114,7 +116,7 @@ async function importSnapshot(file){
   const detail=csv?'CSV restores assignments, selections and any custom buildings. Other projects and growth are folded into the exported estimates when available. Use JSON to edit all assumptions.':'The file’s boundaries and assumptions will open as a separate scenario.'
   offerPlan(plan,detail)
  }catch(error){
-  const msg=error.constructor===Error&&error.message!=='Invalid plan'?error.message:'Check that the file is an intact Berkeley scenario with eight connected districts.'
+  const msg=error.constructor===Error&&error.message!=='Invalid plan'?error.message:'Check that the file is an intact Berkeley scenario with connected districts.'
   modal('Cannot import file','<p>'+esc(msg)+'</p><p>Your saved scenarios are unchanged.</p>'+importControl())
  }
 }

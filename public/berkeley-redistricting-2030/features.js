@@ -1,6 +1,6 @@
 // Shared edges form the graph. A point contact never creates adjacency.
 function components(a){
- const counts=Array(9).fill(0),seen=new Uint8Array(B.length)
+ const counts=Array(countOf(a)+1).fill(0),seen=new Uint8Array(B.length)
  B.forEach((b,i)=>{
   if(b.water||seen[i])return
   const d=a[i],stack=[i];counts[d]++;seen[i]=1
@@ -12,7 +12,7 @@ function components(a){
 }
 function invalid(a){
  const counts=components(a)
- return districts.filter(d=>counts[d]!==1)
+ return districtList(countOf(a)).filter(d=>counts[d]!==1)
 }
 function reason(i,to){
  const from=P.a[i]
@@ -32,7 +32,7 @@ function notify(msg){
 }
 function connectivity(){
  const bad=invalid(P.a)
- return bad.length?'<p class="status warning">Saved plan needs repair in D'+bad.join(', D')+'. Reconnect each part or reset lines before export.</p><button onclick="resetMap()">Reset lines</button>':'<p class="note good">All 8 districts are contiguous.</p>'
+ return bad.length?'<p class="status warning">Saved plan needs repair in D'+bad.join(', D')+'. Reconnect each part or reset lines before export.</p><button onclick="resetMap()">Reset lines</button>':'<p class="note good">All '+districts.length+' districts are contiguous.</p>'
 }
 const aprURL='https://data.ca.gov/dataset/housing-element-annual-progress-report-apr-data-by-jurisdiction-and-year'
 function loadInventory(rows){
@@ -88,7 +88,7 @@ function shade(b){
 }
 function fraction(v,n){return n?(100*v/n).toFixed(1)+'%':'—'}
 function people(){
- let area=new Set(P.area||[]),v=Array(9).fill(0),n=Array(9).fill(0),residents=0,ds=new Set()
+ let area=new Set(P.area||[]),v=Array(districts.length+1).fill(0),n=Array(districts.length+1).fill(0),residents=0,ds=new Set()
  B.forEach((b,i)=>{
   if(area.size&&!area.has(i))return
   let d=P.a[i];ds.add(d);residents+=b.p
@@ -113,4 +113,101 @@ function markBlock(i){
  const remove=members(i).every(j=>area.has(j))
  for(const j of members(i))if(remove)area.delete(j);else area.add(j)
  change(()=>P.area=[...area])
+}
+
+// The eight original districts remain the reference geography for growth.
+const districtList=n=>Array.from({length:n},(_,i)=>i+1)
+const countOf=a=>Math.max(...a)
+const allowedCount=n=>Number.isInteger(n)&&n>=2&&n<=16
+function districtDraft(plan,n,adopted=n===8){
+ if(!allowedCount(n))throw Error('Choose 2 to 16 districts.')
+ if(n===8&&adopted)return B.map(b=>b.d)
+ const {pops}=calc(plan),a=B.map(b=>b.water?2:0)
+ const graph=B.map(b=>[...new Set(b.neighbors)])
+ const coords=B.map(b=>[(b.l+b.r)/2,(b.t+b.b)/2])
+ const land=B.flatMap((b,i)=>b.water?[]:[i])
+ const sum=ids=>ids.reduce((s,i)=>s+pops[i],0)
+ const side=new Int8Array(B.length),seen=new Uint8Array(B.length)
+ // Try cuts at different angles. Keep the largest connected core on each
+ // side, then attach any stranded blocks by shared edges only.
+ function split(ids,seats,first){
+  if(seats===1){for(const i of ids)a[i]=first;return}
+  const left=Math.floor(seats/2),right=seats-left,total=sum(ids)
+  const goal=total*left/seats
+  let best=null
+  for(let step=0;step<(left===right?18:36);step++){
+   const rad=step*Math.PI/18,dx=Math.cos(rad),dy=Math.sin(rad)
+   const score=i=>coords[i][0]*dx+coords[i][1]*dy
+   const order=ids.slice().sort((i,j)=>score(i)-score(j))
+   let cut=0,mass=0
+   while(cut<ids.length&&mass<goal)mass+=pops[order[cut++]]
+   if(!total)cut=Math.floor(ids.length*left/seats)
+   for(const offset of [-4,-1,0,1,4]){
+    side.fill(-1);seen.fill(0)
+    order.forEach((i,j)=>side[i]=Number(j>=cut+offset))
+    const cores=[[],[]]
+    for(const i of ids){
+     if(seen[i])continue
+     const part=[i],s=side[i];seen[i]=1
+     for(const u of part)for(const v of graph[u]){
+      if(!seen[v]&&side[v]===s){seen[v]=1;part.push(v)}
+     }
+     if(part.length>cores[s].length)cores[s]=part
+    }
+    if(!cores[0].length||!cores[1].length)continue
+    for(const i of ids)side[i]=2
+    cores.forEach((group,s)=>group.forEach(i=>side[i]=s))
+    const queue=cores[0].concat(cores[1])
+    for(const i of queue)for(const j of graph[i])if(side[j]===2){
+     side[j]=side[i];cores[side[i]].push(j);queue.push(j)
+    }
+    if(cores[0].length<left||cores[1].length<right)continue
+    let boundary=0
+    for(const i of cores[0])for(const j of graph[i])if(side[j]===1)boundary++
+    const error=Math.abs(sum(cores[0])-goal)/Math.max(1,total/seats)
+    const cost=error+0.018*boundary/Math.sqrt(ids.length)
+    if(!best||cost<best.cost)best={cores,cost}
+   }
+  }
+  if(!best)throw Error('No connected split found. Try another count.')
+  split(best.cores[0],left,first);split(best.cores[1],right,first+left)
+ }
+ split(land,n,1)
+ if(countOf(a)!==n||invalid(a).length)throw Error('Could not create connected districts.')
+ return a
+}
+function countDialog(){
+ const n=districts.length
+ modal('Number of districts',`<form id="countForm">
+ <p>Create a separate scenario from <b>${esc(P.name)}</b>. Your current map stays saved.</p>
+ <label>Districts<select name="count" onchange="countPreview(+this.value)">
+ ${districtList(16).slice(1).map(d=>'<option '+(d===n?'selected':'')+' value="'+d+'">'+d+(d===8?' · Berkeley today':'')+'</option>').join('')}</select></label>
+ <div id="countPreview"></div>
+ <p>New drafts use whole blocks to create connected districts with similar populations. Review the balance and community splits before using a draft.</p>
+ <p>Housing, growth and community selections carry over. Growth rates still follow the eight original districts.</p>
+ <button class="primary wide">Create scenario</button></form>`)
+ countPreview(n)
+ $('#countForm').onsubmit=e=>{
+  e.preventDefault()
+  const data=new FormData(e.currentTarget),count=+data.get('count')
+  const draft=clone(P)
+  try{draft.a=districtDraft(P,count,count===8&&data.has('adopted'))}catch(err){$('#countPreview').textContent=err.message;return}
+  draft.name=(count===8&&data.has('adopted')?'2022 lines':count+' districts')+' · '+P.name.replace(/^(?:2022 lines|\d+ districts) · /,'').slice(0,32)
+  draft.start=startPoint(draft)
+  plans.push(draft);panel=0;choose(plans.length-1);$('#content').scrollTop=0
+ }
+}
+function countPreview(n){
+ const {sum}=calc(P)
+ $('#countPreview').innerHTML=stats('2030 population',fmt(sum),'Ideal per district',fmt(Math.round(sum/n)))+
+ (n===8?'<label>Use Berkeley’s adopted 2022 boundaries<input type="checkbox" name="adopted" checked></label><small>Uncheck to generate a new eight-district draft.</small>':'')
+}
+function labelCenter(d){
+ let x=0,y=0,w=0
+ B.forEach((b,i)=>{
+  if(P.a[i]!==d||b.water)return
+  const area=Math.min(b.land||1,90000)
+  x+=(b.l+b.r)*area/2;y+=(b.t+b.b)*area/2;w+=area
+ })
+ return [x/w,y/w]
 }

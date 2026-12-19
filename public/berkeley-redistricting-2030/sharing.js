@@ -2,7 +2,7 @@
 let catalog=[],storageOK=true,incoming=null
 function startPoint(plan,legacy=false){return {totals:calc(plan).totals.slice(1),legacy}}
 function startStats(plan){
- const totals=[0,...plan.start.totals],ideal=totals.reduce((a,b)=>a+b)/8
+ const totals=[0,...plan.start.totals],ideal=totals.reduce((a,b)=>a+b)/(totals.length-1)
  const d=totals.map(v=>100*(v/ideal-1))
  return {totals,d,spread:Math.max(...d.slice(1))-Math.min(...d.slice(1))}
 }
@@ -13,24 +13,33 @@ function encodePlan(p){
   if(ref&&q.name===ref.name&&q.date===ref.date&&q.n===ref.n)return q.on?id:~id
   return [id,q.name,q.n,q.date,q.on,...(ref?[]:[q.i,q.x,q.y])]
  })
- const edits=p.a.flatMap((d,i)=>B[i].d===d?[]:[i*10+d])
- return [1,p.name,edits,p.growth,p.area||[],projects,p.start.totals,p.start.legacy,p.communities||[],p.basePops||null]
+ const standard=countOf(p.a)===8
+ const edits=standard?p.a.flatMap((d,i)=>B[i].d===d?[]:[i*10+d]):p.a.map(d=>d.toString(17)).join('')
+ return [standard?1:2,p.name,edits,p.growth,p.area||[],projects,p.start.totals,p.start.legacy,p.communities||[],p.basePops||null]
 }
 function requireValid(ok){if(!ok)throw Error('Invalid plan')}
 function decodePlan(raw){
  const [version,name,edits,growth,area,sites,totals,legacy,notes=[],basePops=null]=raw
  const validIndex=i=>Number.isInteger(i)&&i>=0&&i<B.length
  const title=(s,len)=>typeof s==='string'&&s.trim()&&s.length<=len
- const vector=(v,min,max)=>Array.isArray(v)&&v.length===8&&v.every(n=>Number.isFinite(n)&&n>=min&&n<=max)
- requireValid(version===1&&title(name,48)&&vector(growth,-90,300)&&vector(totals,0,1e9)&&totals.some(n=>n>0)&&totals.every(Number.isInteger))
- requireValid(Array.isArray(area)&&area.every(validIndex)&&area.length<=B.length&&Array.isArray(edits)&&edits.length<=B.length)
+ const vector=(v,min,max,size=8)=>Array.isArray(v)&&v.length===size&&v.every(n=>Number.isFinite(n)&&n>=min&&n<=max)
+ const n=version===1?8:totals?.length
+ requireValid((version===1||version===2)&&allowedCount(n)&&title(name,48)&&vector(growth,-90,300)&&vector(totals,0,1e9,n)&&totals.some(n=>n>0)&&totals.every(Number.isInteger))
+ requireValid(Array.isArray(area)&&area.every(validIndex)&&area.length<=B.length)
  let a=B.map(b=>b.d)
+ if(version===2){
+  requireValid(typeof edits==='string'&&edits.length===B.length&&/^[1-9a-g]+$/.test(edits))
+  a=Array.from(edits,x=>parseInt(x,17))
+  requireValid(a.every((d,i)=>!B[i].water||d===B[i].d))
+ }else{
+ requireValid(Array.isArray(edits)&&edits.length<=B.length)
  for(const e of edits){
   const i=Math.floor(e/10),d=e%10
-  requireValid(Number.isInteger(e)&&validIndex(i)&&districts.includes(d)&&!B[i].water)
+  requireValid(Number.isInteger(e)&&validIndex(i)&&originalDistricts.includes(d)&&!B[i].water)
   a[i]=d
  }
- requireValid(!invalid(a).length&&Array.isArray(sites)&&sites.length<=1500)
+ }
+ requireValid(countOf(a)===n&&!invalid(a).length&&Array.isArray(sites)&&sites.length<=1500)
  const projects=sites.map(row=>{
   if(Number.isInteger(row)){
    const id=row>=0?row:-row-1
@@ -66,7 +75,7 @@ function readLink(hash){
 function offerPlan(plan,detail=''){
  incoming=plan
  const r=calc(plan)
- modal(detail?'Import scenario':'Shared scenario','<h3>'+esc(plan.name)+'</h3>'+stats('2030 population',fmt(r.sum),'Total deviation',r.spread.toFixed(2)+'%')+
+ modal(detail?'Import scenario':'Shared scenario','<h3>'+esc(plan.name)+' · '+countOf(plan.a)+' districts</h3>'+stats('2030 population',fmt(r.sum),'Total deviation',r.spread.toFixed(2)+'%')+
  '<p>'+(detail||'Open a separate copy in this browser. Your edits stay local and the original link stays unchanged.')+'</p><button class="primary wide" onclick="acceptPlan()">Open and save a copy</button><button class="wide" onclick="dlg.close()">Cancel</button>')
 }
 function acceptPlan(){

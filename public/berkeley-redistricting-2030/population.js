@@ -30,7 +30,7 @@ function populationControls(){
  mapKey(cuts,'','Zero residents')
 }
 function populationTable(area){
- const land=Array(9).fill(0),pop=Array(9).fill(0),touched=new Set()
+ const land=Array(districts.length+1).fill(0),pop=Array(districts.length+1).fill(0),touched=new Set()
  B.forEach((b,i)=>{
   if(area.size&&!area.has(i))return
   const d=P.a[i];touched.add(d)

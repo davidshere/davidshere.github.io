@@ -72,3 +72,6 @@ summary{font-size:13px;color:var(--blue);cursor:pointer}#content .choice{margin-
 @media(max-width:850px){.mapActions{top:9px;right:9px}}
 @media(max-width:420px){.mapActions button{width:30px;height:30px}}
 @media(max-width:310px){.mapActions{top:58px}}
+#content .countButton{font-size:20px;font-weight:700;letter-spacing:-.5px;color:#17233c;padding-left:0}
+#content .countButton svg{color:var(--blue)}
+#content .countButton:hover{color:var(--blue)}

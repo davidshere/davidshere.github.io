@@ -6,7 +6,7 @@ function prepareUnits(){
  const simple=show['Group empty road strips']
  const protectedSites=new Set(P.projects.map(p=>p.i))
  if(P.basePops)P.basePops.forEach((n,i)=>{if(n&&!B[i].p)protectedSites.add(i)})
- const stamp=simple?P.a.join('')+'|'+[...protectedSites].join(','):'raw'
+ const stamp=simple?P.a.join(',')+'|'+[...protectedSites].join(','):'raw'
  if(stamp===groupStamp)return
  groupStamp=stamp
  owner=B.map((b,i)=>i)
