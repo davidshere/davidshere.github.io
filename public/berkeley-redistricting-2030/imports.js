@@ -1,0 +1,98 @@
+// Files are decoded into fresh plans. Never trust imported markup, source URLs or cached results.
+function fileCheck(ok,message){
+ if(!ok)throw new Error(message)
+}
+function checkLines(a){
+ fileCheck(a.length===B.length&&a.every(d=>districts.includes(d)),'Each block needs a district number from 1 to 8.')
+ fileCheck(B.every((b,i)=>!b.water||a[i]===b.d),'The offshore block must stay in District 2.')
+ const bad=invalid(a)
+ fileCheck(!bad.length,'Empty or disconnected districts: '+bad.join(', ')+'. Check your assignments.')
+}
+function fileOrder(ids){
+ const indices=new Map(B.map((b,i)=>[b.id,i]))
+ const order=ids.map(id=>indices.get(String(id).trim().padStart(15,'0')))
+ fileCheck(!order.includes(undefined),'Unknown GEOID. Use full Berkeley census block IDs, without scientific notation.')
+ fileCheck(new Set(order).size===order.length,'Duplicate census block ID.')
+ fileCheck(order.length===B.length,'Expected '+B.length+' unique census blocks. Found '+order.length+'.')
+ return order
+}
+function legacyPlan(data){
+ fileCheck(Array.isArray(data.blocks)&&Array.isArray(data.a)&&Array.isArray(data.projects)&&Array.isArray(data.growth),'Choose a Berkeley scenario JSON export.')
+ const order=fileOrder(data.blocks)
+ fileCheck(data.a.length===B.length,'Missing district assignments.')
+ const a=[]
+ order.forEach((i,j)=>a[i]=data.a[j])
+ checkLines(a)
+ const at=i=>{requireValid(Number.isInteger(i)&&order[i]!==undefined);return order[i]}
+ const projects=data.projects.map(p=>{
+  const i=at(p.i)
+  const ref=catalog.find(q=>q.i===i&&q.x===p.x&&q.y===p.y&&q.note===p.note)
+  return {...(ref||{i,x:p.x,y:p.y,note:'Custom · User estimate',url:''}),name:p.name,date:p.date,n:p.n,on:p.on}
+ })
+ const area=(data.area||[]).map(at)
+ const communities=(data.communities||[]).map(c=>({name:c.name,note:c.note,area:c.area.map(at)}))
+ const plan={name:data.name,a,growth:data.growth,area,communities,projects,start:data.start||{totals:Array(8).fill(1),legacy:true}}
+ const clean=decodePlan(encodePlan(plan))
+ if(!data.start)clean.start=startPoint(clean,true)
+ return clean
+}
+function csvPlan(text,name){
+ // App CSVs have scalar values only. Accept spreadsheet quoting and reordered rows.
+ const lines=text.trim().split(/\r\n?|\n/).filter(s=>s.trim())
+ const cells=line=>line.split(',').map(s=>s.trim().replace(/^"(.*)"$/,'$1').trim())
+ const header=cells(lines.shift()).map(s=>s.toLowerCase())
+ const id=header.indexOf('geoid'),district=header.indexOf('scenariodistrict'),pop=header.indexOf('estimated2030'),selection=header.indexOf('selectedcommunity')
+ fileCheck(id>=0&&district>=0,'CSV requires GEOID and ScenarioDistrict columns.')
+ const rows=lines.map(cells)
+ const order=fileOrder(rows.map(row=>row[id]))
+ const a=[],area=[],counts=[]
+ rows.forEach((row,j)=>{
+  const i=order[j]
+  a[i]=Number(row[district])
+  if(pop>=0){
+   fileCheck(/^\d+$/.test(row[pop])&&Number(row[pop])<=1e9,'Invalid Estimated2030 for '+B[i].id+'.')
+   counts[i]=Number(row[pop])
+  }
+  if(selection>=0){
+   fileCheck(['0','1'].includes(row[selection]),'SelectedCommunity must contain 0 or 1.')
+   if(row[selection]==='1')area.push(i)
+  }
+ })
+ checkLines(a)
+ const plan={name:name.replace(/\.csv$/i,'').trim().slice(0,48)||'CSV import',a,area,growth:districts.map(()=>0),projects:catalog.map(p=>({...p,on:false}))}
+ if(pop>=0){
+  fileCheck(counts.some(n=>n>0)&&counts.reduce((s,n)=>s+n,0)<=1e9,'Check the projected population totals.')
+  if(counts.some((n,i)=>n!==B[i].p))plan.basePops=counts
+ }
+ plan.start=startPoint(plan,true)
+ return plan
+}
+function parseExport(text,name){
+ text=text.replace(/^\uFEFF/,'').trim()
+ if(text.startsWith('{')){
+  const data=JSON.parse(text)
+  return data.snapshot?decodePlan(data.snapshot):legacyPlan(data)
+ }
+ return csvPlan(text,name)
+}
+function importControl(){
+ return '<button class="wide" onclick="document.getElementById(\'uploadPlan\').click()">'+icon('upload')+'Import JSON or CSV</button><input hidden id="uploadPlan" type="file" accept=".json,.csv,application/json,text/csv" onchange="importSnapshot(this.files[0]);this.value=\'\'">'
+}
+async function importSnapshot(file){
+ if(!file)return
+ incoming=null
+ try{
+  fileCheck(file.size<=10000000,'Choose a file under 10 MB.')
+  const text=await file.text()
+  const plan=parseExport(text,file.name)
+  const csv=!text.trimStart().startsWith('{')
+  const detail=csv?'CSV restores district assignments and any selected blocks. '+(plan.basePops?'The exported estimates are the population baseline. Housing and growth start off to avoid counting them twice.':'The 2020 Census is the population baseline. Housing and growth start off.'):'The file’s boundaries and assumptions will open as a separate scenario.'
+  offerPlan(plan,detail)
+ }catch(error){
+  const msg=error.constructor===Error&&error.message!=='Invalid plan'?error.message:'Check that the file is an intact Berkeley scenario with eight connected districts.'
+  modal('Cannot import file','<p>'+esc(msg)+'</p><p>Your saved scenarios are unchanged.</p>'+importControl())
+ }
+}
+function baselineNote(){
+ return P.basePops?'<p class="note">Using imported CSV estimates. Growth and housing changes apply on top. <button class="plain" onclick="change(()=>delete P.basePops)">Use 2020 Census instead</button></p>':''
+}
