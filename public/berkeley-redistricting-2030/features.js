@@ -514,3 +514,95 @@ function acceptBalance(){
  plans.push(pendingBalance);pendingBalance=null
  choose(plans.length-1)
 }
+
+// On the city boundary some blocks form a chain with a single way out.
+// Keep normal block edits whenever possible. Otherwise try the smallest
+// connected transfer that includes the chosen block and its dependent tip.
+let tipsByBlock
+function linkedTip(i){
+ if(!tipsByBlock){
+  tipsByBlock=new Map()
+  const graph=B.map(b=>[...new Set(b.neighbors)])
+  graph.forEach((links,tip)=>{
+   if(links.length!==1)return
+   const chain=[tip,links[0]]
+   while(graph[chain.at(-1)].length===2){
+    const next=graph[chain.at(-1)].find(j=>j!==chain.at(-2))
+    if(chain.includes(next))break
+    chain.push(next)
+   }
+   for(const j of chain)tipsByBlock.set(j,chain)
+  })
+ }
+ return tipsByBlock.get(i)
+}
+function blockMove(i,to){
+ const ids=members(i),error=reason(i,to)
+ if(!error)return {ids}
+ const chain=linkedTip(i)
+ if(!chain)return {ids,error}
+ for(let end=chain.indexOf(i)+1;end<=chain.length;end++){
+  const batch=[...new Set(chain.slice(0,end).flatMap(members))]
+  if(batch.some(j=>P.a[j]!==P.a[i]))break
+  if(batch.length===ids.length)continue
+  const next=P.a.slice()
+  for(const j of batch)next[j]=to
+  const counts=components(next)
+  if(counts[to]!==1||counts[P.a[i]]!==1)continue
+  const fixed=batch.find(j=>!ids.includes(j)&&P.locked?.includes(j))
+  return {ids:batch,next,linked:true,error:fixed===undefined?'':'Release fixed block '+B[fixed].id+' before moving these linked blocks.'}
+ }
+ return {ids,error}
+}
+function linkedSummary(ids){
+ const pops=calc(P).pops
+ return ids.length+' linked blocks · '+fmt(ids.reduce((s,j)=>s+pops[j],0))+' projected residents'
+}
+function linkedNote(i){
+ const chain=linkedTip(i)
+ if(!chain)return ''
+ return '<p>Blocks '+chain.map(j=>B[j].id.slice(-4)).join(', ')+' share a single exit. If needed, they move together to stay connected.</p>'
+}
+function saveBlockEdit(i,f){
+ const to=+f.get('d')+1,move=blockMove(i,to)
+ if(move.error){dlg.close();notify(move.error);return}
+ const moved=P.a[i]!==to
+ const apply=()=>change(()=>{
+  if(move.next)P.a=move.next
+  else assignUnit(i,to)
+  setLocks(move.ids,moved||f.has('fixed'))
+ })
+ if(!move.linked)return apply()
+ modal('Move linked blocks?','<p>'+linkedSummary(move.ids)+'</p><p>Move '+move.ids.map(j=>B[j].id.slice(-4)).join(', ')+' together to District '+to+'?</p><button id="confirmLinked" class="primary wide">Move together</button>')
+ $('#confirmLinked').onclick=apply
+}
+
+// Stage a stroke outside P so temporarily disconnected edits never reach
+// local storage, undo history, exported maps or the automatic rebalancer.
+let pendingStroke=null
+function stagePaint(i){
+ if(i<0||B[i].water||pendingStroke.has(i))return
+ const ids=paintingArea()?paintGeography().byBlock[i].blocks:members(i)
+ for(const j of ids)pendingStroke.add(j)
+ hover=-1;draw()
+}
+function finishPaint(){
+ const ids=[...pendingStroke]
+ pendingStroke=null;drag=null;hover=-1
+ if(!ids.length){draw();return}
+ const first=ids[0]
+ if(ids.length===(paintingArea()?paintGeography().byBlock[first].blocks:members(first)).length){
+  if(!brush(first))draw()
+  return
+ }
+ const next=P.a.slice()
+ for(const j of ids)next[j]=target
+ const counts=components(next)
+ const bad=districts.filter(d=>counts[d]!==1)
+ if(bad.length){
+  draw();notify('Stroke canceled. Keep D'+bad.join(', D')+' connected with at least one land block each.')
+  return
+ }
+ remember();P.a=next;setLocks(ids,true);changed=true
+ $('#notice').hidden=true;render()
+}
