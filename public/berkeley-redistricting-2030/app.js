@@ -88,6 +88,7 @@ function draw(output,scale){
  }
  drawTransit(c,k,stroke)
  bounds(false);if(show['Original boundaries'])bounds(true)
+ if(!output&&panel===0)drawLocks(stroke)
  if(!output&&hover>=0&&!B[hover].water&&paintingArea()){
   const {area,error}=areaMove(hover,target)
   c.globalAlpha=.53
@@ -97,7 +98,8 @@ function draw(output,scale){
   if(error)c.setLineDash([6/k,4/k])
   stroke(area.outline,error?'#a21c32':'#142d4c',2.6/k)
   c.setLineDash([])
- }else if(!output&&hover>=0&&!B[hover].water){if(panel===2&&tool!=='paint')stroke(outlines[owner[hover]],'#fff',4/k);else for(const j of members(hover))fill(B[j].path,tool==='paint'?colors[target]:'#ffffff88');stroke(outlines[owner[hover]],'#142d4c',2/k)}
+ }else if(!output&&panel===0)drawLocks(stroke)
+ if(!output&&hover>=0&&!B[hover].water){if(panel===2&&tool!=='paint')stroke(outlines[owner[hover]],'#fff',4/k);else for(const j of members(hover))fill(B[j].path,tool==='paint'?colors[target]:'#ffffff88');stroke(outlines[owner[hover]],'#142d4c',2/k)}
  function label(t,x,y,size=11,color='#647073',a=0){c.save();c.translate(x,y);c.rotate(a);c.scale(1/k,1/k);c.textAlign='center';c.font='600 '+size+'px Inter,sans-serif';c.fillStyle=color;c.strokeStyle=panel===2?'#ffffffed':'#ffffff9e';c.lineWidth=panel===2?3.2:2.4;c.strokeText(t,0,0);c.fillText(t,0,0);c.restore()}
  if(show['Place names']&&k>1.6){
  let used=[]
@@ -147,29 +149,25 @@ function render(){
  $('#markers').className=tool==='paint'?'painting':''
  $('#hint').innerHTML=selecting?'Click blocks to include or remove them <button class="plain" onclick="selecting=false;render()">Done</button>':placing?'Click a block to add a building <button class="plain" onclick="mode(\'pan\')">Cancel</button>':tool==='pan'?icon('mouse-pointer-2')+'Click a block to inspect or add a building':paintControls()
  let {sum,ideal,d,totals,spread}=calc(P),start=startStats(P),max=Math.max(5,...d.slice(1).map(Math.abs),...start.d.slice(1).map(Math.abs))
- $('#content').innerHTML=!panel?'<div class="line"><button class="plain countButton" title="Change number of districts" onclick="countDialog()">'+districts.length+' districts '+icon('chevron-down')+'</button><button class="plain" onclick="growth()">'+icon('sliders-horizontal')+' Growth</button></div>'+baselineNote()+stats('2030 population',fmt(sum),'Ideal per district',fmt(Math.round(ideal)))+
+ $('#content').innerHTML=!panel?'<div class="line"><button class="plain countButton" title="Change number of districts" onclick="countDialog()">'+districts.length+' districts '+icon('chevron-down')+'</button><button class="plain" onclick="growth()">'+icon('sliders-horizontal')+' Growth</button></div><div class="rebalance"><button class="plain" onclick="rebalance()">'+icon('scale')+' Rebalance</button><small>'+fmt(P.locked?.length||0)+' fixed blocks</small></div>'+baselineNote()+stats('2030 population',fmt(sum),'Ideal per district',fmt(Math.round(ideal)))+
  '<div class="row head"><span>District</span><span>Population</span><span><i class="startKey"></i> Start / Now</span></div>'+districts.map(i=>'<button title="Paint District '+i+' · Start '+fmt(start.totals[i])+' ('+pct(start.d[i])+') · Now '+pct(d[i])+'" class="row '+(tool==='paint'&&target===i?'active':'')+'" onclick="mode(\'paint\','+i+')"><span><i class="number" style="background:'+colors[i]+'"></i>District '+i+'</span><span>'+fmt(totals[i])+'</span><span class="delta"><i class="bar"><b style="background:'+colors[i]+';width:'+Math.abs(d[i])*50/max+'%;'+(d[i]<0?'right':'left')+':50%"></b><i class="origin" style="left:'+(50+start.d[i]*50/max)+'%"></i></i><span>'+pct(d[i])+'</span></span></button>').join('')+
- '<div class="line balance" title="Highest minus lowest district deviation">Total deviation <span class="previous"><i class="startKey"></i> '+(P.start.legacy?'First saved':'Start')+' '+start.spread.toFixed(2)+'%</span><span class="status '+(spread>10?'warning':'')+'">'+spread.toFixed(2)+'%</span></div><p class="note">Select a district, then paint by block, block group or tract.</p>'+connectivity():
+ '<div class="line balance" title="Highest minus lowest district deviation">Total deviation <span class="previous"><i class="startKey"></i> '+(P.start.legacy?'First saved':'Start')+' '+start.spread.toFixed(2)+'%</span><span class="status '+(spread>10?'warning':'')+'">'+spread.toFixed(2)+'%</span></div><p class="note">Paint blocks, block groups or tracts to keep them fixed during rebalancing.</p>'+connectivity():
  panel===2?people():housing()
  icons();draw()
 }
 function point(e){let r=canvas.getBoundingClientRect(),u=e.clientX-r.left,v=e.clientY-r.top,x=cx+(u-W/2)/k,y=cy+(v-H/2)/k;const raw=hit(x,y);return {x,y,u,v,raw,i:raw<0||placing||paintingArea()?raw:owner[raw]}}
 canvas.onwheel=e=>{e.preventDefault();let {u,v}=point(e);$('#tip').hidden=true;zoom(Math.exp(-e.deltaY*.0014),u,v)}
 function brush(i){
- if(i<0)return
- if(paintingArea()){
-  const {error,next}=areaMove(i,target)
-  if(error)return notify(error)
-  if(!next)return
-  if(!changed)remember()
-  P.a=next
- }else{
-  if(P.a[i]===target)return
-  const error=reason(i,target)
-  if(error)return notify(error)
-  if(!changed)remember()
-  assignUnit(i,target)
- }
+ if(i<0||B[i].water)return
+ const group=paintingArea()
+ const move=group?areaMove(i,target):{error:reason(i,target)}
+ if(move.error)return notify(move.error)
+ const ids=group?move.area.blocks:members(i)
+ if(ids.every(j=>P.a[j]===target&&P.locked?.includes(j)))return
+ if(!changed)remember()
+ if(move.next)P.a=move.next
+ else if(!group)assignUnit(i,target)
+ setLocks(ids,true)
  $('#notice').hidden=true;changed=true;render();return true
 }
 canvas.onpointerdown=e=>{if(!P)return;drag=point(e);changed=false;canvas.setPointerCapture(e.pointerId);$('#tip').hidden=true;if(tool==='paint'&&!placing)brush(drag.i)}
@@ -190,7 +188,7 @@ function modal(name,body){$('#tip').hidden=true;$('#modal').innerHTML='<div clas
 function form(body,submit,fn){modal(submit,'<form>'+body+'<button class="wide primary">Save</button></form>');$('form').onsubmit=e=>{e.preventDefault();fn(new FormData(e.currentTarget))}}
 function options(arr,sel){return arr.map((n,i)=>'<option value="'+i+'" '+(i===sel?'selected':'')+'>'+esc(n)+'</option>').join('')}
 function inspect(i,raw=i,pt){let b=B[raw];form('<p>Census block '+b.id+'</p>'+unitNote(i)+stats('2020 residents',fmt(b.p),'2030 estimate',fmt(calc(P).pops[raw]))+(populationView()?'<p>'+populationInfo(i)+'</p>':panel===2&&isSurvey()?'<p>2015–2019 ACS · '+groupInfo(B[raw])+'</p>':panel===2?'<p>2020 · '+labels[metric]+' · '+shareDetails(B[raw])+'</p>':'')+P.projects.map((p,j)=>p.i===raw?'<button type="button" class="wide" onclick="project('+j+')">'+esc(p.name)+(enabled(p)?' · +'+fmt(p.n):' · Off')+'</button>':'').join('')+
- (pt&&!b.water?'<button type="button" class="wide" onclick="project(-1,{i:'+raw+',x:'+pt.x+',y:'+pt.y+'})">+ Add building</button>':'')+'<label>Assign to<select name="d">'+options(districts.map(i=>'District '+i),P.a[i]-1)+'</select></label>','District '+P.a[i]+' block',f=>{let d=+f.get('d')+1,error=reason(i,d);if(error){dlg.close();notify(error);return}change(()=>assignUnit(i,d))})}
+ (pt&&!b.water?'<button type="button" class="wide" onclick="project(-1,{i:'+raw+',x:'+pt.x+',y:'+pt.y+'})">+ Add building</button>':'')+(!b.water?'<label>Fix for rebalancing<input type="checkbox" name="fixed" '+(P.locked?.includes(raw)?'checked':'')+'></label>':'')+'<label>Assign to<select name="d">'+options(districts.map(i=>'District '+i),P.a[i]-1)+'</select></label>','District '+P.a[i]+' block',f=>{let d=+f.get('d')+1,error=reason(i,d);if(error){dlg.close();notify(error);return}change(()=>{const moved=P.a[i]!==d;assignUnit(i,d);setLocks(members(i),moved||f.has('fixed'))})})}
 function layers(){modal('Map layers','<div class="line"><button onclick="openPopulation(-1)">Population count</button><button onclick="openPopulation(-2)">Population density</button></div>'+transitControls()+'<p>Grouping joins narrow, unpopulated road strips to neighboring blocks in the same district. Turn it off to edit original Census blocks. Sites with housing projects stay separate.</p>'+Object.keys(show).map(n=>'<label>'+n+'<input type="checkbox" '+(show[n]?'checked':'')+' onchange="show[\''+n+'\']=this.checked;draw()"></label>').join(''))}
 function growth(){form('<p>Set background change from the '+(P.basePops?'imported CSV':'2020 Census')+' baseline by original district. Each block grows at that rate, rounded to whole residents. Housing additions are applied separately.</p>'+originalDistricts.map(d=>'<label>Original D'+d+' (%)<input name="'+d+'" type="number" required min="-90" max="300" step=".1" value="'+P.growth[d-1]+'"></label>').join(''),'Population assumptions',f=>change(()=>P.growth=originalDistricts.map(i=>+f.get(i))))}
 function toggle(i){change(()=>P.projects[i].on=!P.projects[i].on)}
@@ -203,8 +201,8 @@ function project(i,pt){
 function choose(i){selecting=false;query='';filter='All';paintSize=15;idx=i;P=plans[i];districts=districtList(countOf(P.a));target=1;undo=[];redo=[];dlg.close();mode('pan')}
 function scenarios(){modal('Scenarios','<p>Changes are saved automatically in this browser.</p>'+importControl()+plans.map((p,i)=>'<button class="wide choice" onclick="choose('+i+')">'+esc(p.name)+(i===idx?icon('check'):'')+'</button>').join('')+'<div class="line"><button onclick="newPlan(true)">Rename</button><button onclick="resetMap()">Reset lines</button><button class="danger" '+(plans.length===1?'disabled':'')+' onclick="removePlan()">Delete</button></div>')}
 function resetMap(){
- if(districts.length!==8){modal('Regenerate district lines?','<p>Make a fresh connected draft using current population assumptions. Keep the original starting balance.</p><button class="primary" onclick="change(()=>P.a=districtDraft(P,districts.length))">Regenerate lines</button>');return}
- modal('Restore 2022 boundaries?','<p>Keep population and housing assumptions.</p><button class="primary" onclick="change(()=>P.a=B.map(b=>b.d))">Restore lines</button>')}
+ if(districts.length!==8){modal('Regenerate district lines?','<p>Make a fresh connected draft using current population assumptions. Clear fixed blocks and keep the original starting balance.</p><button class="primary" onclick="change(()=>{P.a=districtDraft(P,districts.length);P.locked=[]})">Regenerate lines</button>');return}
+ modal('Restore 2022 boundaries?','<p>Clear fixed blocks and keep population and housing assumptions.</p><button class="primary" onclick="change(()=>{P.a=B.map(b=>b.d);P.locked=[]})">Restore lines</button>')}
 function removePlan(){modal('Delete this scenario?','<p>'+esc(P.name)+' will be permanently removed.</p><button class="danger" onclick="plans.splice(idx,1);choose(0)">Delete scenario</button>')}
 function newPlan(rename=false){form('<label>Scenario name</label><input class="wide" name="name" required pattern=".*\\S.*" maxlength="48" value="'+esc(rename?P.name:'Scenario '+(plans.length+1))+'">'+(rename?'':'<label>Copy from<select name="from">'+options(plans.map(p=>p.name),idx)+'</select></label>'),rename?'Rename scenario':'New scenario',f=>{let name=f.get('name').trim();if(rename){P.name=name;dlg.close();render()}else{let base=plans[+f.get('from')];plans.push({...clone(base),name,start:startPoint(base)});choose(plans.length-1)}})}
 function compare(j=plans.findIndex((_,i)=>i!==idx)){let a=calc(P),b=calc(j<0?{a:B.map(b=>b.d),projects:[],growth:originalDistricts.map(()=>0)}:plans[j])
@@ -216,7 +214,7 @@ function csv(){
   if(note==='Custom · User estimate')custom[i].push({name,date,n,on,x,y})
  }
  const cell=rows=>rows.length?'"'+JSON.stringify(rows).replaceAll('"','""')+'"':''
- download('csv','GEOID,OriginalDistrict,ScenarioDistrict,Population2020,Estimated2030,SelectedCommunity,HispanicAnyRace,NHWhite,NHBlack,NHAIAN,NHAsian,NHNHPI,NHOther,NHMultiracial,Adults,HousingUnits,Occupied,Vacant,GroupQuarters,CollegeHousing,CustomBuildings,DistrictCount\n'+B.map((b,i)=>[b.id,b.d,P.a[i],b.p,a.pops[i],Number(!!P.area?.includes(i)),...b.c,cell(custom[i]),districts.length].join(',')).join('\n'))}
+ download('csv','GEOID,OriginalDistrict,ScenarioDistrict,Population2020,Estimated2030,SelectedCommunity,HispanicAnyRace,NHWhite,NHBlack,NHAIAN,NHAsian,NHNHPI,NHOther,NHMultiracial,Adults,HousingUnits,Occupied,Vacant,GroupQuarters,CollegeHousing,CustomBuildings,DistrictCount,FixedBlock\n'+B.map((b,i)=>[b.id,b.d,P.a[i],b.p,a.pops[i],Number(!!P.area?.includes(i)),...b.c,cell(custom[i]),districts.length,Number(!!P.locked?.includes(i))].join(',')).join('\n'))}
 function exportPlan(){if(invalid(P.a).length){modal('Disconnected districts','<p>Reconnect the land in D'+invalid(P.a).join(', D')+' or reset lines before exporting.</p><button onclick="resetMap()">Reset lines</button>'+importControl());return}modal('Import & export','<p>'+esc(P.name)+'</p><button class="wide" onclick="csv()">Census block assignments · CSV</button><button class="wide" onclick="downloadSnapshot()">Plan and assumptions · JSON</button><p>JSON restores the full scenario. CSV restores assignments, estimated counts, selected blocks and editable custom buildings.</p>'+importControl())}
 function sources(){modal('Data & methodology','<h3>2020 baseline</h3><p>124,321 residents. <a href="https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html" target="_blank">Census TIGER/Line</a> 2020 blocks, POP20 from the 2023 release and California block assignments for place 06000. A 21-person offshore block is counted in D2. One empty water block is omitted.</p><h3>Districts</h3><p>Whole blocks assigned by largest overlap with <a href="https://www.arcgis.com/home/item.html?id=c6394ad81c7f47c9912412b88eee5bca" target="_blank">Berkeley’s 2022 map</a>. Counts can differ from the city’s adjusted figures. Moves must preserve all districts using shared land-block edges. Corner touches do not connect. Previously saved disconnected plans must be repaired before export. Streets and water from Census TIGER/Line. Labels, parks and site locations are approximate.</p><h3>Communities of interest</h3><p><a href="https://www2.census.gov/programs-surveys/decennial/2020/data/01-Redistricting_File--PL_94-171/California/" target="_blank">2020 Census PL 94-171</a> tables P2, P3, P5 and H1. Small block counts are subject to privacy protection. These statistics alone do not define a community.</p><h3>Housing inventory</h3><p><a href="https://data.ca.gov/dataset/housing-element-annual-progress-report-apr-data-by-jurisdiction-and-year" target="_blank">California HCD APR Table A2</a>, Berkeley through 2025. Selected sites with 10+ units, prioritizing reported readiness after Census Day, then permits since 2022, then entitlements since 2023. Repeated addresses consolidated. Sites can change or be canceled. Additional projects use city, BART and campus sources.</p><p>APR defaults use two residents per unit after reported removals. Permit and approval dates do not guarantee occupancy. The future dates are hypothetical. Adjust net residents for vacancies and relocations.</p><h3>Alternative district counts</h3><p>Drafts divide land blocks recursively. Each cut tests several directions and favors similar population per seat and fewer shared edges across the cut. Blocks connect along shared edges. The offshore population stays in District 2. The generator does not assess communities of interest or legal compliance. Background growth always follows the eight original districts.</p><h3>Starting balance</h3><p>The dark tick shows the original deviation from ideal for each district. Legacy plans use their first recorded balance. Save a copy preserves the markers. New scenario sets new markers.</p><h3>2030 estimates</h3><p>Background change defaults to zero. The housing scenario adds selected projects to 2020 counts. Occupancy dates and net growth are editable assumptions, not an official forecast or complete pipeline. Local moves may inflate totals. Check each project’s source in Housing.</p><p>Deviation is measured from the city population divided by the scenario’s district count. Total deviation is the highest minus the lowest district deviation. The 10% spread flag is a planning aid. No legal compliance assessment is provided.</p>')}
 document.onkeydown=e=>{if(dlg.open)return;if(e.key==='Escape'){if(mapOnly())toggleMap();else mode('pan')};if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();back(e.shiftKey)}}
@@ -243,7 +241,7 @@ function guide(){
  <p><b>Original 2020 counts</b> always use the census and Berkeley’s 2022 district lines. <b>2020 baseline</b> starts as an editable copy with all growth off.</p>
  <p><b>Housing growth</b> starts with selected buildings. In Housing, toggle projects or click a map block and choose <b>Add building</b>. Only net new residents in buildings occupied May 2020 through March 2030 count.</p>
  <p><b>Population growth</b> is a setting in every scenario. In Districts, choose <b>Growth</b> to adjust existing residents by original district. It starts at 0%. Leave out residents already counted in housing.</p>
- <p>Select a district and choose Block, Block group or Tract on the map. Painting uses 2020 Census boundaries. A dashed outline marks a move that would break contiguity or empty a district.</p><p>Click the district count in <b>Districts</b> to try a different council size. Use <b>New scenario</b> to try a copy. The dark ticks mark its starting balance. Reopen this guide with <b>Help</b>.</p>
+ <p>Select a district and choose Block, Block group or Tract on the map. Painting uses 2020 Census boundaries. Painted blocks stay fixed when you use <b>Rebalance</b> to create a more equal copy. A dashed outline marks a move that would break contiguity or empty a district.</p><p>Click the district count in <b>Districts</b> to try a different council size. Use <b>New scenario</b> to try a copy. The dark ticks mark its starting balance. Reopen this guide with <b>Help</b>.</p>
  <label><input type="checkbox" ${guideHidden()?'checked':''} onchange="hideGuide(this.checked)"> Don’t show this again</label>
  <button class="wide primary" onclick="dlg.close()">Explore the map</button></section>`)
 }

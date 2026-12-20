@@ -31,7 +31,7 @@ function legacyPlan(data){
  })
  const area=(data.area||[]).map(at)
  const communities=(data.communities||[]).map(c=>({name:c.name,note:c.note,area:c.area.map(at)}))
- const plan={name:data.name,a,growth:data.growth,area,communities,projects,start:data.start||{totals:Array(countOf(a)).fill(1),legacy:true}}
+ const plan={name:data.name,locked:(data.locked||[]).map(at),a,growth:data.growth,area,communities,projects,start:data.start||{totals:Array(countOf(a)).fill(1),legacy:true}}
  const clean=decodePlan(encodePlan(plan))
  if(!data.start)clean.start=startPoint(clean,true)
  return clean
@@ -53,10 +53,15 @@ function csvPlan(text,name){
  fileCheck(id>=0&&district>=0,'CSV requires GEOID and ScenarioDistrict columns.')
  const rows=lines.map(cells)
  const order=fileOrder(rows.map(row=>row[id]))
+ const fixed=header.indexOf('fixedblock'),locked=[]
  const a=[],area=[],counts=[],sites=[],buildings=header.indexOf('custombuildings')
  rows.forEach((row,j)=>{
   const i=order[j]
   a[i]=Number(row[district])
+  if(fixed>=0){
+   fileCheck(row[fixed]==='0'||(row[fixed]==='1'&&!B[i].water),'Invalid fixed block.')
+   if(row[fixed]==='1')locked.push(i)
+  }
   if(buildings>=0&&row[buildings]){
    const entries=JSON.parse(row[buildings])
    fileCheck(Array.isArray(entries)&&!B[i].water,'Invalid buildings for '+B[i].id)
@@ -74,7 +79,7 @@ function csvPlan(text,name){
  checkLines(a)
  const countColumn=header.indexOf('districtcount')
  if(countColumn>=0)fileCheck(rows.every(row=>Number(row[countColumn])===countOf(a)),'District count does not match assignments.')
- const plan={name:name.replace(/\.csv$/i,'').trim().slice(0,48)||'CSV import',a,area,growth:originalDistricts.map(()=>0),projects:catalog.map(p=>({...p,on:false}))}
+ const plan={name:name.replace(/\.csv$/i,'').trim().slice(0,48)||'CSV import',a,area,locked,growth:originalDistricts.map(()=>0),projects:catalog.map(p=>({...p,on:false}))}
  if(sites.length){
   const snapshot=encodePlan({...plan,start:{totals:Array(countOf(a)).fill(1)}})
   snapshot[5]=sites

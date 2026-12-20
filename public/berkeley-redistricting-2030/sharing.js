@@ -15,11 +15,11 @@ function encodePlan(p){
  })
  const standard=countOf(p.a)===8
  const edits=standard?p.a.flatMap((d,i)=>B[i].d===d?[]:[i*10+d]):p.a.map(d=>d.toString(17)).join('')
- return [standard?1:2,p.name,edits,p.growth,p.area||[],projects,p.start.totals,p.start.legacy,p.communities||[],p.basePops||null]
+ return [standard?1:2,p.name,edits,p.growth,p.area||[],projects,p.start.totals,p.start.legacy,p.communities||[],p.basePops||null,p.locked||[]]
 }
 function requireValid(ok){if(!ok)throw Error('Invalid plan')}
 function decodePlan(raw){
- const [version,name,edits,growth,area,sites,totals,legacy,notes=[],basePops=null]=raw
+ const [version,name,edits,growth,area,sites,totals,legacy,notes=[],basePops=null,locked=[]]=raw
  const validIndex=i=>Number.isInteger(i)&&i>=0&&i<B.length
  const title=(s,len)=>typeof s==='string'&&s.trim()&&s.length<=len
  const vector=(v,min,max,size=8)=>Array.isArray(v)&&v.length===size&&v.every(n=>Number.isFinite(n)&&n>=min&&n<=max)
@@ -59,7 +59,8 @@ function decodePlan(raw){
   return {name,note,area}
  })
  if(basePops!==null)requireValid(Array.isArray(basePops)&&basePops.length===B.length&&basePops.every(n=>Number.isInteger(n)&&n>=0)&&basePops.some(n=>n>0)&&basePops.reduce((a,b)=>a+b,0)<=1e9)
- return {name,a,growth,area,projects,communities,...(basePops?{basePops}:{}),start:{totals,legacy:!!legacy}}
+ requireValid(Array.isArray(locked)&&locked.length<=B.length&&locked.every(i=>validIndex(i)&&!B[i].water))
+ return {name,a,growth,area,projects,communities,locked:[...new Set(locked)],...(basePops?{basePops}:{}),start:{totals,legacy:!!legacy}}
 }
 function planLink(p){
  const bytes=new TextEncoder().encode(JSON.stringify(encodePlan(p)))

@@ -187,13 +187,13 @@ function countDialog(){
  ${districtList(16).slice(1).map(d=>'<option '+(d===n?'selected':'')+' value="'+d+'">'+d+(d===8?' · Berkeley today':'')+'</option>').join('')}</select></label>
  <div id="countPreview"></div>
  <p>New drafts use whole blocks to create connected districts with similar populations. Review the balance and community splits before using a draft.</p>
- <p>Housing, growth and community selections carry over. Growth rates still follow the eight original districts.</p>
+ <p>A new map clears fixed blocks. Housing, growth and community selections carry over. Growth rates still follow the eight original districts.</p>
  <button class="primary wide">Create scenario</button></form>`)
  countPreview(n)
  $('#countForm').onsubmit=e=>{
   e.preventDefault()
   const data=new FormData(e.currentTarget),count=+data.get('count')
-  const draft=clone(P)
+  const draft=clone(P);draft.locked=[]
   try{draft.a=districtDraft(P,count,count===8&&data.has('adopted'))}catch(err){$('#countPreview').textContent=err.message;return}
   draft.name=(count===8&&data.has('adopted')?'2022 lines':count+' districts')+' · '+P.name.replace(/^(?:2022 lines|\d+ districts) · /,'').slice(0,32)
   draft.start=startPoint(draft)
@@ -271,5 +271,111 @@ function areaTip(i){
  const name='Tract '+t.slice(0,4)+(t.endsWith('00')?'':'.'+t.slice(4))+(paintSize===12?' · Block group '+area.id[11]:'')
  const pops=calc(P).pops
  const count=moving.reduce((sum,j)=>sum+pops[j],0)
- return '<b>'+name+'</b> · 2020<br>'+(moving.length?moving.length+' of '+area.blocks.length+' blocks · '+fmt(count)+' residents<br>'+(error||'Move to District '+target):'Already in District '+target)
+ return '<b>'+name+'</b> · 2020<br>'+(moving.length?moving.length+' of '+area.blocks.length+' blocks · '+fmt(count)+' residents<br>'+(error||'Move to District '+target):'Paint to keep in District '+target)
+}
+
+// Only manually painted blocks are fixed. Never rewrite the source plan.
+function balancedDraft(plan){
+ const draft=clone(plan),a=draft.a,locked=new Set(plan.locked||[])
+ const {pops,totals,ideal}=calc(plan)
+ const neighbors=B.map(b=>[...new Set(b.neighbors)])
+ const movable=B.map((b,i)=>!b.water&&!locked.has(i))
+ const visited=new Int32Array(a.length)
+ let stamp=0
+ // The donor is connected before each move. After removing a connected
+ // patch, every remaining piece must touch the patch's former boundary.
+ function canRemove(patch,from){
+  const boundary=new Set()
+  for(const i of patch)for(const j of neighbors[i])if(a[j]===from&&!patch.includes(j))boundary.add(j)
+  if(!boundary.size)return false
+  const queue=[boundary.values().next().value]
+  stamp++
+  for(const i of patch)visited[i]=stamp
+  visited[queue[0]]=stamp
+  for(const i of queue){
+   boundary.delete(i)
+   if(!boundary.size)return true
+   for(const j of neighbors[i])if(a[j]===from&&visited[j]!==stamp){visited[j]=stamp;queue.push(j)}
+  }
+  return false
+ }
+ // A transfer of m from A to B reduces squared population error exactly
+ // when m is smaller than the population gap. Prefer short, shared borders.
+ for(let step=0;step<400;step++){
+  let best=null
+  function consider(patch,from,to,mass){
+   const gain=mass*(totals[from]-totals[to]-mass)
+   if(gain<=0||gain*2<=(best?.score||0))return
+   let lost=0,gained=0
+   for(const i of patch)for(const j of neighbors[i]){
+    if(patch.includes(j))continue
+    if(a[j]===from)lost++
+    if(a[j]===to)gained++
+   }
+   const score=gain*(1+gained)/(1+lost+gained)/patch.length
+   if(score>(best?.score||0)&&canRemove(patch,from))best={patch,from,to,mass,score}
+  }
+  for(let i=0;i<a.length;i++){
+   if(!movable[i])continue
+   const from=a[i]
+   for(const to of new Set(neighbors[i].map(j=>a[j]))){
+    if(from===to||totals[from]<=totals[to]+pops[i])continue
+    consider([i],from,to,pops[i])
+    for(const j of neighbors[i])if(movable[j]&&a[j]===from){
+     consider([i,j],from,to,pops[i]+pops[j])
+    }
+   }
+  }
+  if(!best)break
+  const {patch,from,to,mass}=best
+  for(const i of patch)a[i]=to
+  totals[from]-=mass;totals[to]+=mass
+  if(totals.slice(1).every(v=>Math.abs(v-ideal)<1))break
+ }
+ if(invalid(a).length||countOf(a)!==countOf(plan.a)||[...locked].some(i=>a[i]!==plan.a[i]))throw Error('Could not preserve all district constraints.')
+ draft.name='Balanced · '+plan.name.replace(/^Balanced · /,'').slice(0,37)
+ draft.start=startPoint(plan)
+ return draft
+}
+
+function setLocks(ids,on){
+ const fixed=new Set(P.locked||[])
+ for(const i of ids)if(!B[i].water){if(on)fixed.add(i);else fixed.delete(i)}
+ P.locked=[...fixed]
+}
+function drawLocks(stroke){
+ if(!P.locked?.length)return
+ const fixed=new Set(P.locked),border=new Path2D()
+ for(const [a,b,i,j] of edges){
+  if(fixed.has(i)===fixed.has(j)&&(!fixed.has(i)||P.a[i]===P.a[j]))continue
+  border.moveTo(...a);border.lineTo(...b)
+ }
+ stroke(border,'white',4/k)
+ stroke(border,'#55218a',2.4/k)
+}
+let pendingBalance=null
+function rebalance(){
+ pendingBalance=null
+ if(invalid(P.a).length)return modal('Reconnect districts','<p>Repair disconnected districts before rebalancing.</p>')
+ const n=P.locked?.length||0
+ const before=calc(P),draft=balancedDraft(P),after=calc(draft)
+ const moved=P.a.filter((d,i)=>d!==draft.a[i]).length
+ const amount=before.totals.map(()=>0)
+ for(const i of P.locked||[])amount[P.a[i]]+=before.pops[i]
+ const heavy=districts.filter(d=>amount[d]>Math.ceil(before.ideal))
+ const fixed=n?'<p><b>'+fmt(n)+' fixed blocks</b> stay in their painted districts. Purple outlines mark fixed areas on the map.</p>':'<p><b>No blocks fixed.</b> Paint any block, block group or tract to protect it, even in its current district. Older saves have no paint history.</p>'
+ const rows=districts.map(d=>'<tr><td>D'+d+'</td><td>'+fmt(before.totals[d])+'</td><td>'+fmt(after.totals[d])+'</td><td>'+pct(after.d[d])+'</td></tr>').join('')
+ if(moved)pendingBalance=draft
+ modal('Rebalance districts',fixed+stats('Current deviation',before.spread.toFixed(2)+'%','Proposed deviation',after.spread.toFixed(2)+'%')+
+ '<p>Ideal population <b>'+fmt(Math.round(before.ideal))+'</b> per district. '+(moved?fmt(moved)+' blocks would change districts. The current scenario stays saved.':'No improving move found. Try releasing fixed blocks or adjusting the boundaries.')+'</p>'+
+ (heavy.length?'<p><b>Fixed residents alone exceed the target in D'+heavy.join(', D')+'.</b></p>':'')+
+ (moved?'<button class="primary wide" onclick="acceptBalance()">Open balanced copy</button>':'')+
+ '<table><tr><th>District</th><th>Before</th><th>After</th><th>From ideal</th></tr>'+rows+'</table>'+
+ '<p>Moves neighboring whole blocks while keeping districts connected. Exact equality can be impossible. Review community splits and boundary shapes.</p>'+
+ (n?'<button class="wide" onclick="change(()=>P.locked=[])">Release all fixed blocks</button>':''))
+}
+function acceptBalance(){
+ if(!pendingBalance)return
+ plans.push(pendingBalance);pendingBalance=null
+ choose(plans.length-1)
 }
