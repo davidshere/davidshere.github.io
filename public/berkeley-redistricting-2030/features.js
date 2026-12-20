@@ -101,11 +101,14 @@ function people(){
  '<select aria-label="Census measure" onchange="metric=+this.value;render()">'+
  [['Total population',[-1,-2]],['Households',[35,36,20,21]],['Vehicle access',[22,23,24]],['Travel to work',[25,26,27,33,28,29,30,31,32,34]],['ACS 2015–2019 · Disability by tract',[15]],['ACS 2015–2019 · Age by block group',ageLabels.map((_,i)=>16+i)],['2020 Census · Blocks',[0,1,2,3,4,5,6,7,8,10,11,12,13,14]]].map(([title,ids])=>'<optgroup label="'+title+'">'+ids.map(i=>'<option value="'+i+'" '+(metric===i?'selected':'')+'>'+(i===-1?'Population count':i===-2?'Population density':labels[i])+'</option>').join('')+'</optgroup>').join('')+'</select>'+
  (populationView()?populationControls():colorControls())+transitControls()+
- '<div class="section line"><button class="'+(selecting?'primary':'')+'" onclick="selecting=!selecting;render()">'+(selecting?'Finish selection':'Select blocks')+'</button><button '+(!area.size?'disabled':'')+' onclick="change(()=>P.area=[])">Clear</button></div>'+selectionSummary(area)
+ '<div class="section line"><button class="'+(selecting?'primary':'')+'" onclick="toggleSelection()">'+(selecting?'Finish selection':'Select blocks')+'</button><button '+(!area.size?'disabled':'')+' onclick="change(()=>P.area=[])">Clear</button></div>'+selectionSummary(area)
  if(populationView())return header+populationTable(area)
  if(isSurvey())return header+surveySummary(area)
  return header+'<h3 class="section">'+(area.size?area.size+' blocks in '+ds.size+' district'+(ds.size===1?'':'s'):'All Berkeley')+'</h3><small>'+fmt(residents)+' residents in 2020</small>'+
  '<table><tr><th>District</th><th>Count</th><th>Total '+unit+'</th><th>Local</th><th>City</th></tr>'+[...districts,0].filter(i=>!i||ds.has(i)).map(i=>'<tr><td>'+(i?'<i class="number" style="background:'+colors[i]+'"></i>D'+i:'Total')+'</td><td>'+fmt(v[i])+'</td><td>'+fmt(n[i])+'</td><td>'+fraction(v[i],n[i])+'</td><td>'+cityPct(v[i])+'</td></tr>').join('')+'</table><p>Counts follow edited boundaries. Housing assumptions do not change Census demographics.</p>'
+}
+function toggleSelection(){
+ selecting=!selecting;tool='pan';placing=false;hover=-1;render()
 }
 function markBlock(i){
  if(i<0||B[i].water)return
@@ -210,4 +213,63 @@ function labelCenter(d){
   x+=(b.l+b.r)*area/2;y+=(b.t+b.b)*area/2;w+=area
  })
  return [x/w,y/w]
+}
+
+// Painting follows the 2020 block IDs, independent of historical survey layers.
+let paintSize=15
+const paintAreas=new Map()
+function paintingArea(){return tool==='paint'&&!selecting&&!placing&&paintSize!==15}
+function paintControls(){
+ const choices=[[15,'Block'],[12,'Block group'],[11,'Tract']]
+ return `<div class="paintControls">
+ <select aria-label="Destination district" style="border-color:${colors[target]}" onchange="mode('paint',+this.value)">
+ ${districts.map(d=>'<option value="'+d+'" '+(d===target?'selected':'')+'>D'+d+'</option>').join('')}</select>
+ <select aria-label="Paint by" title="2020 Census geography" onchange="paintSize=+this.value;mode('paint')">
+ ${choices.map(([size,name])=>'<option value="'+size+'" '+(size===paintSize?'selected':'')+'>'+name+'</option>').join('')}</select>
+ <button class="plain" onclick="mode('pan')">Done</button></div>`
+}
+function paintGeography(){
+ if(paintAreas.has(paintSize))return paintAreas.get(paintSize)
+ const groups=new Map(),byBlock=[],lines=new Path2D()
+ B.forEach((b,i)=>{
+  if(b.water)return
+  const id=b.id.slice(0,paintSize)
+  if(!groups.has(id))groups.set(id,{id,blocks:[],outline:new Path2D()})
+  byBlock[i]=groups.get(id)
+  byBlock[i].blocks.push(i)
+ })
+ for(const [a,b,i,j] of edges){
+  const u=byBlock[i],v=byBlock[j]
+  if(u===v)continue
+  for(const line of [lines,u?.outline,v?.outline])if(line){line.moveTo(...a);line.lineTo(...b)}
+ }
+ const result={groups,byBlock,lines}
+ paintAreas.set(paintSize,result)
+ return result
+}
+function areaMove(i,to){
+ const area=paintGeography().byBlock[i]
+ if(!area)return {error:'The offshore block stays fixed.'}
+ const moving=area.blocks.filter(j=>P.a[j]!==to)
+ if(!moving.length)return {area,moving}
+ const next=P.a.slice(),sources=new Set()
+ for(const j of moving){sources.add(P.a[j]);next[j]=to}
+ // Test the final assignment, since intermediate single-block edits can
+ // disconnect a district even when the complete transfer is valid.
+ const counts=components(next)
+ if(counts[to]!==1)return {area,moving,error:'The area must connect to District '+to+' along a shared edge.'}
+ for(const d of sources){
+  if(!counts[d])return {area,moving,error:'This would empty District '+d+'. Try a smaller brush.'}
+  if(counts[d]>1)return {area,moving,error:'This would split District '+d+'. Try a smaller brush.'}
+ }
+ return {area,moving,next}
+}
+function areaTip(i){
+ const {area,moving,error}=areaMove(i,target)
+ if(!area)return error
+ const t=area.id.slice(5,11)
+ const name='Tract '+t.slice(0,4)+(t.endsWith('00')?'':'.'+t.slice(4))+(paintSize===12?' · Block group '+area.id[11]:'')
+ const pops=calc(P).pops
+ const count=moving.reduce((sum,j)=>sum+pops[j],0)
+ return '<b>'+name+'</b> · 2020<br>'+(moving.length?moving.length+' of '+area.blocks.length+' blocks · '+fmt(count)+' residents<br>'+(error||'Move to District '+target):'Already in District '+target)
 }
