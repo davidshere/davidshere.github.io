@@ -9,7 +9,7 @@ const seed=[
 ['Judith E. Heumann House',-122.257,37.8657,1100,'2028-08','Possible · People’s Park. Assumes 1,100 student residents. Separate supportive housing excluded.','https://peoplesparkhousing.berkeley.edu/student-housing'],
 ['1740 San Pablo Ave',-122.29355,37.87196,108,'2029-10','Possible · 54 homes at 2 residents each. Timing is speculative.',city+'1740-san-pablo-avenue',false],
 ['North Berkeley BART',-122.283,37.8739,300,'2029-12','Possible · Illustrative first 150 of approximately 743 homes at 2 residents each. Timing and phase size are speculative.','https://www.bart.gov/about/business/tod/north-berkeley',false]]
-let streets,B,base,edges=[],plans,idx=0,P,undo=[],redo=[],panel=0,tool='pan',target=1,show={'Check contiguity on release':true,Districts:true,'Block lines':true,'Group empty road strips':true,'Housing sites':true,'Place names':true,'Original boundaries':false},W,H,z=1,cx,cy,k,drag,hover=-1,changed,placing=false
+let streets,B,base,edges=[],plans,idx=0,P,undo=[],redo=[],panel=0,tool='pan',target=1,show={'Check contiguity on release':true,Districts:true,'Block lines':true,'Fixed block outlines':true,'Group empty road strips':true,'Housing sites':true,'Place names':true,'Original boundaries':false},W,H,z=1,cx,cy,k,drag,hover=-1,changed,placing=false
 const path=g=>{let p=new Path2D;for(let ring of g)ring.forEach(([x,y],i)=>i?p.lineTo(x,y):p.moveTo(x,y));return p}
 const hit=(x,y)=>B.findIndex(b=>x>=b.l&&x<=b.r&&y>=b.t&&y<=b.b&&ctx.isPointInPath(b.path,x,y,'evenodd'))
 const originalDistricts=districtList(8),clone=structuredClone
@@ -88,7 +88,7 @@ function draw(output,scale){
  }
  drawTransit(c,k,stroke)
  bounds(false);if(show['Original boundaries'])bounds(true)
- if(!output&&panel===0)drawLocks(stroke)
+ if(!output&&panel===0&&show['Fixed block outlines'])drawLocks(stroke)
  if(!output&&pendingStroke){
   c.globalAlpha=.8
   for(const j of pendingStroke){fill(B[j].path,colors[target]);stroke(B[j].path,'#ffffffaa',1/k)}

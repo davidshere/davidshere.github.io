@@ -497,7 +497,7 @@ function rebalance(mode='balanced'){
  const amount=before.totals.map(()=>0)
  for(const i of P.locked||[])amount[P.a[i]]+=before.pops[i]
  const heavy=districts.filter(d=>amount[d]>Math.ceil(before.ideal))
- const fixed=n?'<p><b>'+fmt(n)+' fixed blocks</b> stay in their painted districts. Purple outlines mark fixed areas on the map.</p>':'<p><b>No blocks fixed.</b> Paint any block, block group or tract to protect it, even in its current district. Older saves have no paint history.</p>'
+ const fixed=n?'<p><b>'+fmt(n)+' fixed blocks</b> stay in their painted districts. You can show or hide their purple outlines in Layers.</p>':'<p><b>No blocks fixed.</b> Paint any block, block group or tract to protect it, even in its current district. Older saves have no paint history.</p>'
  const rows=districts.map(d=>'<tr><td>D'+d+'</td><td>'+fmt(before.totals[d])+'</td><td>'+fmt(after.totals[d])+'</td><td>'+pct(after.d[d])+'</td></tr>').join('')
  if(moved)pendingBalance=draft
  modal('Rebalance districts',shapeControls(mode,P,draft)+stats('Current deviation',before.spread.toFixed(2)+'%','Proposed deviation',after.spread.toFixed(2)+'%')+
