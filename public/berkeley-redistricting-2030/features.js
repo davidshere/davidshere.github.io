@@ -274,11 +274,107 @@ function areaTip(i){
  return '<b>'+name+'</b> · 2020<br>'+(moving.length?moving.length+' of '+area.blocks.length+' blocks · '+fmt(count)+' residents<br>'+(error||'Move to District '+target):'Paint to keep in District '+target)
 }
 
+// Hull area ratios are invariant under the map's linear coordinate scaling.
+// Use all polygon vertices, including the shoreline, and omit the offshore block.
+function polygonArea(ring){
+ let twice=0
+ for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+  twice+=ring[j][0]*ring[i][1]-ring[j][1]*ring[i][0]
+ }
+ return Math.abs(twice)/2
+}
+function convexHull(points){
+ const sorted=points.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1])
+ function chain(sequence){
+  const out=[]
+  for(const p of sequence){
+   while(out.length>1){
+    const a=out[out.length-2],b=out[out.length-1]
+    if((b[0]-a[0])*(p[1]-a[1])>(b[1]-a[1])*(p[0]-a[0]))break
+    out.pop()
+   }
+   out.push(p)
+  }
+  out.pop()
+  return out
+ }
+ return chain(sorted).concat(chain(sorted.reverse()))
+}
+const shapeModes={
+ balanced:{label:'Balanced',loss:.02,extra:.05},
+ strict:{label:'Strict',loss:0,extra:.02},
+ off:{label:'Off',loss:Infinity,extra:Infinity}
+}
+let shapeBlocks
+function blockShapes(){
+ if(shapeBlocks)return shapeBlocks
+ shapeBlocks=B.map(b=>({
+  area:polygonArea(b.g[0])-b.g.slice(1).reduce((s,r)=>s+polygonArea(r),0),
+  hull:convexHull(b.g[0]),border:new Map()
+ }))
+ for(const [p,q,i,j] of edges){
+  const length=Math.hypot(p[0]-q[0],p[1]-q[1])
+  for(const [u,v] of [[i,j],[j,i]])if(u>=0){
+   const border=shapeBlocks[u].border
+   border.set(v,(border.get(v)||0)+length)
+  }
+ }
+ return shapeBlocks
+}
+function shapeStats(a){
+ const blocks=blockShapes()
+ const result=Array.from({length:countOf(a)+1},()=>({area:0,perimeter:0,points:[]}))
+ a.forEach((d,i)=>{
+  if(B[i].water)return
+  const s=result[d],b=blocks[i]
+  s.area+=b.area;s.points.push(...b.hull)
+  for(const [j,len] of b.border)if(a[j]!==d)s.perimeter+=len
+ })
+ for(const s of result.slice(1)){
+  s.hull=convexHull(s.points)
+  s.ratio=s.area/polygonArea(s.hull)
+  s.rough=s.perimeter/Math.sqrt(s.area)
+ }
+ return result
+}
+function shapeGuard(a,mode){
+ const {loss,extra}=shapeModes[mode],blocks=blockShapes()
+ const start=shapeStats(a),current=start.slice()
+ function test(patch,from,to){
+  // Reject against the initial map, so many small moves cannot compound the limit.
+  const change=patch.reduce((sum,i)=>sum+blocks[i].area,0)
+  const updated=[]
+  for(const d of [from,to]){
+   const prev=current[d],base=start[d],adding=d===to
+   const area=prev.area+(adding?change:-change)
+   let perimeter=prev.perimeter
+   for(const i of patch)for(const [j,len] of blocks[i].border){
+    if(!patch.includes(j))perimeter+=(adding?1:-1)*(a[j]===d?-len:len)
+   }
+   const rough=perimeter/Math.sqrt(area)
+   if(area<=0||rough>base.rough*(1+extra)+1e-9)return null
+   let hull=prev.hull
+   if(adding)hull=convexHull(hull.concat(...patch.map(i=>blocks[i].hull)))
+   else if(patch.some(i=>blocks[i].hull.some(p=>hull.includes(p)))){
+    const points=[]
+    for(let i=0;i<a.length;i++)if(a[i]===d&&!B[i].water&&!patch.includes(i))points.push(...blocks[i].hull)
+    hull=convexHull(points)
+   }
+   const ratio=area/polygonArea(hull)
+   if(ratio<base.ratio-loss-1e-9)return null
+   updated.push({area,perimeter,rough,hull,ratio})
+  }
+  return updated
+ }
+ return {test,commit(from,to,updated){[current[from],current[to]]=updated}}
+}
+
 // Only manually painted blocks are fixed. Never rewrite the source plan.
-function balancedDraft(plan){
+function balancedDraft(plan,mode='balanced'){
  const draft=clone(plan),a=draft.a,locked=new Set(plan.locked||[])
  const {pops,totals,ideal}=calc(plan)
  const neighbors=B.map(b=>[...new Set(b.neighbors)])
+ const guard=mode==='off'?null:shapeGuard(a,mode)
  const movable=B.map((b,i)=>!b.water&&!locked.has(i))
  const visited=new Int32Array(a.length)
  let stamp=0
@@ -313,7 +409,10 @@ function balancedDraft(plan){
     if(a[j]===to)gained++
    }
    const score=gain*(1+gained)/(1+lost+gained)/patch.length
-   if(score>(best?.score||0)&&canRemove(patch,from))best={patch,from,to,mass,score}
+   if(score<=(best?.score||0)||!canRemove(patch,from))return
+   const shapes=guard?.test(patch,from,to)
+   if(guard&&!shapes)return
+   best={patch,from,to,mass,score,shapes}
   }
   for(let i=0;i<a.length;i++){
    if(!movable[i])continue
@@ -328,11 +427,18 @@ function balancedDraft(plan){
   }
   if(!best)break
   const {patch,from,to,mass}=best
+  guard?.commit(from,to,best.shapes)
   for(const i of patch)a[i]=to
   totals[from]-=mass;totals[to]+=mass
   if(totals.slice(1).every(v=>Math.abs(v-ideal)<1))break
  }
  if(invalid(a).length||countOf(a)!==countOf(plan.a)||[...locked].some(i=>a[i]!==plan.a[i]))throw Error('Could not preserve all district constraints.')
+ if(guard){
+  const before=shapeStats(plan.a),after=shapeStats(a),limit=shapeModes[mode]
+  if(after.slice(1).some((s,i)=>!(s.ratio>=before[i+1].ratio-limit.loss-1e-8&&s.rough<=before[i+1].rough*(1+limit.extra)+1e-8))){
+   throw Error('Could not verify the district shape limits.')
+  }
+ }
  draft.name='Balanced · '+plan.name.replace(/^Balanced · /,'').slice(0,37)
  draft.start=startPoint(plan)
  return draft
@@ -354,11 +460,39 @@ function drawLocks(stroke){
  stroke(border,'#55218a',2.4/k)
 }
 let pendingBalance=null
-function rebalance(){
+function shapeControls(mode,prior,proposed){
+ const before=shapeStats(prior.a),after=shapeStats(proposed.a)
+ const percent=v=>(100*v).toFixed(2)+'%'
+ const summary={
+  balanced:'Each district can lose up to 2 percentage points of convexity. Its boundary length relative to size can grow by at most 5%.',
+  strict:'No district can lose convexity. Its boundary length relative to size can grow by at most 2%.',
+  off:'No shape limits. The search still keeps painted blocks fixed and districts connected.'
+ }
+ const drop=Math.max(0,...districts.map(d=>before[d].ratio-after[d].ratio))
+ const growth=Math.max(0,...districts.map(d=>after[d].rough/before[d].rough-1))
+ return `<label for="shapeMode">Shape constraints
+ <select id="shapeMode" onchange="rebalance(this.value)">
+ ${Object.entries(shapeModes).map(([id,v])=>'<option value="'+id+'" '+(mode===id?'selected':'')+'>'+v.label+'</option>').join('')}
+ </select></label>
+ <p>${summary[mode]}</p>
+ <details class="shapeReview"><summary>Largest convexity drop · ${(drop*100).toFixed(2)} points</summary>
+ <p>Convexity is the share of a district’s convex hull it fills. Imagine a rubber band stretched around the district. A convex district fills 100% of the enclosed area. The coastline and city limits also affect this score.</p>
+ <table><tr><th>District</th><th>Before</th><th>After</th><th>Change (pts)</th></tr>
+ ${districts.map(d=>{
+  const diff=(after[d].ratio-before[d].ratio)*100
+  return '<tr><td>D'+d+'</td><td>'+percent(before[d].ratio)+'</td><td>'+percent(after[d].ratio)+'</td><td>'+(diff>0.005?'+':'')+(Math.abs(diff)<.005?'0.00':diff.toFixed(2))+'</td></tr>'
+ }).join('')}</table>
+ <p>Boundary length is divided by the square root of district area to account for size. The largest increase is ${percent(growth)}. These measures use the mapped 2020 block polygons, excluding the offshore block. Limits apply to each district relative to the current map.</p></details>`
+}
+function rebalance(mode='balanced'){
  pendingBalance=null
  if(invalid(P.a).length)return modal('Reconnect districts','<p>Repair disconnected districts before rebalancing.</p>')
  const n=P.locked?.length||0
- const before=calc(P),draft=balancedDraft(P),after=calc(draft)
+ let draft
+ try{draft=balancedDraft(P,mode)}catch(error){
+  return modal('Rebalance unavailable','<p>'+esc(error.message)+' Your current map is unchanged.</p>')
+ }
+ const before=calc(P),after=calc(draft)
  const moved=P.a.filter((d,i)=>d!==draft.a[i]).length
  const amount=before.totals.map(()=>0)
  for(const i of P.locked||[])amount[P.a[i]]+=before.pops[i]
@@ -366,11 +500,12 @@ function rebalance(){
  const fixed=n?'<p><b>'+fmt(n)+' fixed blocks</b> stay in their painted districts. Purple outlines mark fixed areas on the map.</p>':'<p><b>No blocks fixed.</b> Paint any block, block group or tract to protect it, even in its current district. Older saves have no paint history.</p>'
  const rows=districts.map(d=>'<tr><td>D'+d+'</td><td>'+fmt(before.totals[d])+'</td><td>'+fmt(after.totals[d])+'</td><td>'+pct(after.d[d])+'</td></tr>').join('')
  if(moved)pendingBalance=draft
- modal('Rebalance districts',fixed+stats('Current deviation',before.spread.toFixed(2)+'%','Proposed deviation',after.spread.toFixed(2)+'%')+
- '<p>Ideal population <b>'+fmt(Math.round(before.ideal))+'</b> per district. '+(moved?fmt(moved)+' blocks would change districts. The current scenario stays saved.':'No improving move found. Try releasing fixed blocks or adjusting the boundaries.')+'</p>'+
+ modal('Rebalance districts',shapeControls(mode,P,draft)+stats('Current deviation',before.spread.toFixed(2)+'%','Proposed deviation',after.spread.toFixed(2)+'%')+
+ '<p>Ideal population <b>'+fmt(Math.round(before.ideal))+'</b> per district. '+(moved?fmt(moved)+' blocks would change districts. The current scenario stays saved.':'No improving move found. Try relaxing the shape limits or releasing fixed blocks.')+'</p>'+
+ (after.spread>10?'<p><b>Population deviation still exceeds 10%.</b> Review the map before using this draft.</p>':'')+
  (heavy.length?'<p><b>Fixed residents alone exceed the target in D'+heavy.join(', D')+'.</b></p>':'')+
  (moved?'<button class="primary wide" onclick="acceptBalance()">Open balanced copy</button>':'')+
- '<table><tr><th>District</th><th>Before</th><th>After</th><th>From ideal</th></tr>'+rows+'</table>'+
+ fixed+'<table><tr><th>District</th><th>Before</th><th>After</th><th>From ideal</th></tr>'+rows+'</table>'+
  '<p>Moves neighboring whole blocks while keeping districts connected. Exact equality can be impossible. Review community splits and boundary shapes.</p>'+
  (n?'<button class="wide" onclick="change(()=>P.locked=[])">Release all fixed blocks</button>':''))
 }
